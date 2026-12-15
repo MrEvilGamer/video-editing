@@ -1,0 +1,4 @@
+interface:
+  display_name: "Video Editing"
+  short_description: "Story, sound, seamless cuts, stabilization and VFX"
+  default_prompt: "Use $video-editing to make a story-led cut from my footage, time the changes to the sound, and verify the final edit."
