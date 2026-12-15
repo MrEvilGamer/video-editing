@@ -190,9 +190,21 @@ def main():
     p.add_argument("--peak", type=float, help="Warn above this measured true peak in dBTP")
     p.add_argument("--lufs", type=float, help="Target integrated LUFS (warn if >2.5 LU off)")
     p.add_argument("--deep", action="store_true", help="Run black/freeze/flash/RMS-lull/click scan")
+    p.add_argument("--anchors", type=Path, help="Verify each declared title and prop against a matched clean pass")
+    p.add_argument("--stability", action="store_true", help="Require a smooth, fully tracked export")
+    p.add_argument("--strict", action="store_true",
+                   help="Deep scan, stability and attachment inventory. Stop on any warning. Requires --holds.")
+    p.add_argument("--holds", type=int, help="Number of settled title and prop holds in the edit, 0 if none")
+    p.add_argument("--cuts", help="Comma-separated first frames after cuts. Enables stability verification")
     p.add_argument("--inspect", help="Build Layer-4 packet for START:END seconds")
     p.add_argument("--out", help="Fresh directory for --inspect packet")
     a = p.parse_args()
+    if a.strict:
+        a.stability = a.deep = True
+        if a.holds is None:
+            raise ValueError("Count title and prop holds from the timeline. Supply --holds N, 0 for none.")
+    if a.holds is not None and a.holds < 0:
+        raise ValueError("Hold count cannot be negative")
     path, doc = probe(a.source)
     v, fps = video(doc)
     audio = [x for x in doc["streams"] if x["codec_type"] == "audio"]
@@ -291,6 +303,38 @@ def main():
         "errors": bad,
         "review": review,
     }
+    report["stability"] = {"status": "NOT_CHECKED"}
+    if a.stability or a.cuts is not None:
+        from motion import parse_cuts, scan
+
+        measured, _ = scan(path, v, fps, cuts=parse_cuts(a.cuts or ""))
+        if (grid["irregular"] or grid["max_grid_error_frames"] > 0.12
+                or measured["end"] != grid["frames"]):
+            measured["status"] = "UNVERIFIED"
+        report["stability"] = measured
+        if measured["status"] != "PASS":
+            bad.append(f"Stability {measured['status']}. Check motion, tracking, freezes and cut frames.")
+    sidecar = path.with_suffix(".anchors.json")
+    manifest = a.anchors or (sidecar if (a.deep or a.holds is not None) and sidecar.is_file() else None)
+    report["attachments"] = {"status": "NOT_CHECKED"}
+    if a.holds is not None:
+        report["expected_holds"] = a.holds
+        if manifest is None and a.holds:
+            bad.append("Missing attachment manifest. Supply --anchors or a matching .anchors.json sidecar.")
+        elif manifest is None:
+            report["attachments"] = {"status": "NONE_DECLARED"}
+    if manifest is not None:
+        from anchors import audit
+
+        result = audit(path, v, fps, grid, manifest)
+        report["attachments"] = result
+        if a.holds is not None and len(result["items"]) != a.holds:
+            bad.append("Attachment count differs from the timeline inventory")
+        for item in result["items"]:
+            if item["status"] in ("FAIL", "UNVERIFIED"):
+                bad.append(f"Attachment {item['name']}: {item['status']}. Inspect drift and missing frames.")
+            elif item["status"] == "REVIEW":
+                review.append(f"Inspect attachment {item['name']} at frame {item['worst_frame']}")
     if a.deep:
         deep = deep_scan(path, v, fps, bool(audio))
         report["deep"] = deep
@@ -309,6 +353,8 @@ def main():
             raise ValueError("Supply --out DIR when using --inspect")
         report["inspect_packet"] = write_inspect_packet(path, v, fps, bool(audio), a.inspect, a.out)
 
+    if review and a.strict:
+        bad.append("Strict review pending. Resolve the listed warnings before sign-off.")
     report["verdict"] = "FAIL" if bad else ("PASS_WITH_WARNINGS" if review else "PASS")
     print(json.dumps(report, indent=2))
     if bad:

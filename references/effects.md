@@ -8,6 +8,36 @@ Continuity first. Check the sharpness of the empty frame. Use a genuine moving t
 
 ---
 
+## Attachment checks on real rendered frames
+
+Start with a clean pass at the final crop, speed, stabilization, grade, resolution and frame grid. Disable only the inserts under test. Keep stochastic effects identical. Export the matching final. If overlapping elements interfere, isolate them in separate passes and recheck the assembled frame. Draw geometry in **display pixels on the first settled frame of each hold**. Review that first placement by eye. The checker measures drift relative to it.
+
+- **plane** for architectural lettering, printed signs and flat inserts. Solve perspective from widely spaced stationary features surrounding the four corners on the same physical plane. A single edge, guessed slope or moving center cannot determine perspective. Check corners and center. A screen showing moving pictures needs a rigid tracked bezel or border for verification.
+- **contact** for a pot, cup, book or utensil holder. Mark its true point of contact and a tight, textured rigid patch around its base. The supporting features must lie on the counter or table at that depth. Avoid leaves, soft shadows and moving reflections as tracking targets. Check the rim, silhouette, shadow and reflection separately. An upright volume on a receding plane needs a camera solve or a matched moving plate if its perspective changes. Avoid projecting the entire object flat onto the counter.
+- **screen** for captions and HUD elements intended to stay fixed to the output frame. Composite after camera transforms and reframing. A deliberately animated entry or exit has its own local keyframes. Use the checker for the settled portion, review animated frames separately and check both sides of every occlusion.
+
+For a 1920×1080 example, save the following structure as `final.anchors.json` beside the movie. Replace all example geometry, timings, names and counts with measured values. Use one unique entry for every continuous visible hold, including reappearances. Regions are convex quads ordered TL, TR, BR, BL. A support polygon outlines textured surface features on the clean pass.
+
+```json
+{
+  "clean": "clean.mp4",
+  "items": [
+    {"name":"sign", "kind":"plane", "first":12, "end":87,
+     "region":[[570,265],[1050,245],[1050,392],[570,405]],
+     "support":[[400,140],[1200,105],[1200,550],[400,580]]},
+    {"name":"pot", "kind":"contact", "first":98, "end":153,
+     "region":[[906,606],[999,606],[999,686],[906,686]], "pin":[951,680],
+     "support":[[690,615],[1240,610],[1450,807],[505,820]]},
+    {"name":"credit", "kind":"screen", "first":162, "end":225,
+     "region":[[80,832],[562,832],[562,939],[80,939]]}
+  ]
+}
+```
+
+Run `python scripts/anchors.py final.mp4 final.anchors.json`. The verifier isolates changed pixels, remeasures the actual insert against its reference, and independently tracks support on the clean plate. It checks each frame, including the last. Every pin should stay within **1 output pixel**. A peak over 1 requires review. Over 2 fails. Missing measurements are unverified. Inspect the worst frame and adjacent frames at 100% and loop the entire hold. Never relax thresholds to clear a visible error.
+
+When a surface is too plain, choose better same-plane landmarks, shoot a reference, shorten the hold or use independently surveyed points. Replace `support` with `expected` for that last option. Provide one entry per frame, each containing one [x,y] pair for a contact or four ordered [x,y] pairs for a plane. Frame one must match the reference geometry. Never copy the animation's own transforms as proof. For a long push, reseed on overlapping ranges and verify continuity against the original landmarks across the join. When no solve holds, use the untouched take or a deliberately screen-fixed design that fits the brief. Disclose any unresolved span.
+
 ## High-impact VFX toolkit recipes
 
 ### 1. 8-DOF Planar Homography & live screen / wall replacement (`scripts/stage.py`)

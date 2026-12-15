@@ -1,4 +1,4 @@
-# Local tool recipes (all 17 scripts)
+# Local tool recipes (all 18 scripts)
 
 ## Setup & ground rules
 
@@ -50,11 +50,11 @@ Presets: `reel` (`0.35→0.14s`), `tutorial` (`0.50→0.30s`), `vlog` (`1.00→0
 ```sh
 python scripts/motion.py cut.mp4 --cuts 90,135,300
 python scripts/seams.py cut.mp4 --cuts 90,135,300 --out review-seams
-python scripts/motion.py take.mp4 --first 40 --end 205 --strength .76 --sigma .105 --max-zoom 1.07 --render steady.mp4
-python scripts/motion.py steady.mp4
+python scripts/motion.py take.mp4 --first 40 --end 205 --profile glide --max-zoom 1.07 --render steady.mp4
+python scripts/motion.py steady.mp4 --verify
 ```
 
-`seams.py` generates 4+4 contact strips with measured outgoing/incoming velocity vectors, angle delta (deg) and luma jump. `motion.py` ranks residual jitter (p95% of short edge), detects reversals, solves exact constant center zoom and refuses to smooth across cuts or track losses. See [camera](camera.md).
+`seams.py` generates 4+4 contact strips with measured outgoing/incoming velocity vectors, angle delta (deg) and luma jump. Use `--verify` to test the actual encoded glide against p95 and peak thresholds. Without a render or verify flag, the scan is diagnostic. `--render` needs one continuous shot, uses constant zoom, and checks the new encode again. Read the nested `verification` result. Only a passing proof moves on to visual review. See [camera setup and troubleshooting](camera.md).
 
 ---
 
@@ -81,7 +81,7 @@ python scripts/fx.py beat montage.mp4 punchy.mp4 --cues listened.csv --mode slam
 
 ## 6. Planar tracking, props & 4-corner perspective screen inserts (`stage.py`)
 
-Supports both `"mode": "similarity"` (default 4-DOF) and `"mode": "homography"` (8-DOF full perspective), static RGBA `"plate"` OR moving `"video"` inserts, 4-corner `"quad"` corner-pinning, `"blend"` (`normal`/`screen`/`multiply`/`add`), `"opacity"`, `"fade_in"`/`"fade_out"`, and `"holdout"` foreground mattes:
+Supports both `"mode": "similarity"` (default for masked plates) and `"mode": "homography"` (8-DOF full perspective, default for quads), static RGBA `"plate"` OR moving `"video"` inserts, 4-corner `"quad"` corner-pinning, `"blend"` (`normal`/`screen`/`multiply`/`add`), `"opacity"`, `"fade_in"`/`"fade_out"`, and `"holdout"` foreground mattes:
 
 ```json
 {
@@ -107,7 +107,16 @@ Supports both `"mode": "similarity"` (default 4-DOF) and `"mode": "homography"` 
 python scripts/stage.py clean.mp4 props.json staged.mp4
 ```
 
-Up to 12 seconds per continuous tracked shot; verifies inlier coverage on every frame and refuses on track loss.
+Use up to 12 seconds per continuous tracked shot. Place a `pin` inside a masked prop at its contact point in reference pixels. The tracker requires support around specified pins and the corners of each quad. An item can override the shot's mode. A successful fit alone leaves attachment accuracy unchecked.
+
+### Verify each visible hold with `anchors.py`
+
+```sh
+python scripts/anchors.py final.mp4 final.anchors.json
+python scripts/check_cut.py final.mp4 --strict --cuts 90,158 --holds 3 --anchors final.anchors.json
+```
+
+Use the [manifest example and workflow](effects.md). The clean and final exports need matching timing, display geometry, crop and color. A measured slip over 2 output pixels or incomplete tracking exits nonzero. Inspect `REVIEW` results above the 1 px target. The strict command treats these as blocking too.
 
 ---
 
@@ -210,8 +219,11 @@ Generates FCPXML 1.10 and OpenTimelineIO (`Clip.2` / `media_references`, verifie
 
 ```sh
 python scripts/check_cut.py export.mp4 --fps 30 --frames 900 --size 1920x1080 --audio --peak -1 --lufs -14 --deep
+python scripts/check_cut.py export.mp4 --strict --cuts 120,245 --holds 0
 python scripts/check_cut.py export.mp4 --inspect 12.0:14.5 --out qa-packet-12s
 ```
+
+For a smooth export, `--strict` requires the timeline hold count and runs deep, stability and attachment checks. Supply the actual cut frames. `--holds 0` declares no settled titles or props. For a positive count provide `--anchors FILE` or `<export-stem>.anchors.json`. The strict check stops on warnings, count mismatch, incomplete coverage or failures. `--stability` or `--cuts` can run the camera check independently. Unrequested checks show `NOT_CHECKED`. With `--deep`, the matching attachment sidecar is picked up automatically if present.
 
 `--deep` scans decode integrity, CFR grid, Rec.709 tags, LUFS/dBTP, `blackdetect`, `freezedetect`, 1-frame flash spikes, RMS dead-air lulls and butt-splice clicks, returning `verdict`: `PASS` / `PASS_WITH_WARNINGS` / `FAIL`. `--inspect` builds a Layer-4 contact sheet + waveform PNG + window audio stats.
 

@@ -11,13 +11,14 @@ Built around **real footage, editorial craft, deterministic CV/DSP engineering, 
   - **Cut-the-Curve Transitions** (`zoom-through`, `inverse-zoom`, `whip-left/right/up/down`, `rack-focus`, `flash-cut`, `luma-wipe`, `rgb-glitch`) obeying the Vector Law & Z scale-sign rule
   - **Frame-in-Frame Zoom-Through Portals** (`portal`): track 4 corners on a moving TV/mirror/window/poster, play live incoming footage inside it, then dive straight through into the next scene
   - **Beat-Reactive Optical FX** (`beat`): damped-spring camera slam, radial zoom pulse, exposure flash, RGB burst synced to `rhythm.py` cues (with aesthetic slam caps)
-- **Planar Tracking & Practical VFX** (`stage.py`, `retime.py`, `captions.py`):
+- **Planar Tracking & Practical VFX** (`stage.py`, `anchors.py`, `retime.py`, `captions.py`):
   - **4-DOF similarity & 8-DOF homography** planar tracking, 4-corner perspective screen/wall replacement, moving video plates, blend modes (`normal`/`screen`/`multiply`/`add`), and foreground holdout mattes
+  - **Attachment checks** for title corners, fixed captions and prop bases against matched clean footage, with per-hold coverage and worst-frame errors
   - **Single-object time-stop** (`retime.py`): smoothstep brake → hold → restart curves with shutter bounds and unwrapped angular phase
   - **Kinetic Captions & Text-Behind-Subject** (`captions.py`): word-synced karaoke/pop/editorial `.ass` captions with 9:16 safe-zone audits + giant kinetic typography composited behind a moving foreground subject
 - **Cinematic Color & Smart Reframing** (`grade.py`, `reframe.py`, `motion.py`, `resize.py`):
   - **3D `.cube` LUT** trilinear engine, calibrated looks, **true optical film halation**, Pro-Mist bloom, deterministic luma-weighted grain, vignette, and **50/50 split-screen A/B proofs**
-  - **Velocity-extrapolated camera stabilization** with exact constant-zoom solver (`motion.py`)
+  - **Glide stabilization** with a single border-safe zoom, robust camera tracking and a second pass measuring the encoded result (`motion.py`)
   - **Subject-tracked auto-reframe** (`16:9 ↔ 9:16 ↔ 4:5 ↔ 1:1`) with damped virtual camera pan, `blur-pad`, and side-by-side `compare` mode
 - **Audio, Beat Sync & Procedural Sound Design** (`rhythm.py`, `sound_fx.py`):
   - **Sub-millisecond audio sync & clock drift PPM** estimator + rational-frame cue grids
@@ -53,6 +54,18 @@ python tests/smoke.py
 ```
 Generates synthetic video, moving textures, audio delays, LUTs, mattes and transcripts in a temporary folder and verifies every single script end-to-end with zero network calls or private media.
 
+### Verify a smooth edit
+
+Run these examples from the skill directory with your own source paths and frame numbers. Output names must be fresh.
+
+```bash
+python scripts/motion.py take.mp4 --first 40 --end 205 --profile glide --render steady.mp4
+python scripts/check_cut.py steady.mp4 --strict --holds 0
+python scripts/check_cut.py final.mp4 --strict --cuts 90,158 --holds 3 --anchors final.anchors.json
+```
+
+Use [camera guidance](references/camera.md) to compare before and after. Build the [attachment manifest](references/effects.md) from the final timeline and a matched clean pass. The strict check stops on warnings, missing evidence or failed measurements. Finish with a full-speed watch and a close inspection of flagged frames. The checks cannot judge creative intent or recognize an undeclared insert.
+
 ## Repository Layout
 
 ```text
@@ -69,13 +82,14 @@ video-editing/
 │   ├── sound.md              # Sync/drift, beat maps, procedural SFX, ducking, two-pass loudnorm
 │   ├── style-clone.md        # Forensic reference deconstruction & Style Blueprint
 │   ├── review.md             # 4-layer QA ladder, auto-fix whitelist, Resolve 20/21 & NLE handoff
-│   └── tools.md              # Complete CLI cookbook for all 17 scripts
+│   └── tools.md              # Complete CLI cookbook for all 18 scripts
 ├── scripts/
 │   ├── media.py              # Shared Rec.709 video/audio I/O & atomic rendering
-│   ├── motion.py             # Cut/shake/reversal scan & velocity-extrapolated stabilization
+│   ├── motion.py             # Per-shot glide stabilization and encoded motion checks
 │   ├── seams.py              # 4+4 seam contact sheets with velocity vectors & luma delta
 │   ├── rhythm.py             # Beat/onset detection, rational cue grids & PPM clock sync
 │   ├── retime.py             # C1 smoothstep single-object brake/hold/restart curve + phase
+│   ├── anchors.py            # Verify titles and prop contacts on encoded frames
 │   ├── stage.py              # Similarity/Homography planar prop & 4-corner video screen compositing
 │   ├── fx.py                 # Speed ramps w/ shutter blur, Cut-the-Curve transitions, portals, beat FX
 │   ├── grade.py              # 3D .cube LUTs, calibrated looks, optical halation, bloom, grain, A/B split
@@ -89,5 +103,7 @@ video-editing/
 │   ├── check_cut.py          # 4-layer delivery QA (CFR, LUFS, black/freeze/flash/lull/clicks + inspect)
 │   └── ledger.py             # Private cross-session editing memory outside the repo
 └── tests/
+    ├── test_anchors.py       # Plane, screen, contact and edge regressions
+    ├── test_stability.py     # Motion, crop, loss and strict QA regressions
     └── smoke.py              # Full offline end-to-end verification suite
 ```

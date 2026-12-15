@@ -14,6 +14,22 @@ Inspect native cadence at 100% on the original. Check shutter smear, rolling shu
 
 Estimate a path per **continuous shot**. Check inlier coverage across quadrants and inspect bad fits. Ignore water, moving blades, foliage and animated text as tracking targets. Smooth the path, then apply only the difference. Compare a light and medium pass in motion. Evaluate peak crop over the whole move. Use one consistent framing reserve or a deliberate eased reframe. Avoid changing zoom every frame to chase borders. If blank pixels or excessive crop remain, trim or reshoot. Report crop and compare the same interval before and after. Low motion alone does not prove a shot is better.
 
+## Smooth travel from source to export
+
+For a float or drone-style move, start on the strongest continuous part of the original. Make a fresh proof and retain the JSON. For example, for frames 40 through 204 inclusive, run
+
+```bash
+python scripts/motion.py take.mp4 --first 40 --end 205 --profile glide --render glide.mp4
+python scripts/motion.py take.mp4 --first 40 --end 205 --verify
+python scripts/motion.py glide.mp4 --verify
+```
+
+- The default glide profile tracks distributed, forward/backward-checked features up to 1280 pixels on the long side. A robust similarity fit measures horizontal and vertical movement, roll and log scale. The path penalizes acceleration, including at shot ends, while preserving a linear pan. Each correction is a target transform multiplied by the inverse camera transform. Apply a single constant center zoom sufficient for every output corner. Never cap individual frames to hide a border.
+- Glide tries 0.32, 0.24, 0.18, 0.125 and 0.085 second smoothing scales, in that order, at full strength within the default 1.10× crop limit. If framing suffers, use a tighter limit, shorten the shot, change take or do a supervised solve. Use `--profile standard` (0.105 s, 0.76 strength) for a lighter alternative. Explicit `--sigma` and `--strength` override the profile. Compare equally sized proofs.
+- `--render` opens the new encoded proof and tracks it again. `--verify` uses the same measurement path up to 960 pixels for comparable before and after figures. The score measures deviation from a short smooth trajectory at the center and four corners, including scale pulses. The 95th percentile must stay at or below **0.12%** of the short edge and the worst frame at or below **0.35%**. These are conservative review thresholds for smooth travel. They cannot certify the aesthetics of a shot. `model_after_p95_pct` is a prediction. Read `verification` on the render and compare actual pixels.
+- A failed check returns a nonzero exit code. Any written proof remains diagnostic only. Known edits go in `--cuts` as increasing first frames of new shots. Never disguise a tracking loss as an edit. Unknown motion, irregular timing, intervals shorter than five frames or possible holds require inspection. A whole-frame solve may follow a crowd, moving car or large title. Check the clean pass, then independently inspect static landmarks at several depths on the final render. Mask moving subjects in a dedicated tracker when they dominate.
+- Inspect the worst frame, first and last eight frames, every reversal and every transition at 1× and 0.25×. Align a guide to a distant roof or horizon, then watch a nearby post. If only one depth wobbles, examine parallax, rolling shutter and lens distortion. If both jump together, examine the solve and edit timing. If detail smears after correction, replace the take. Do not add a second stabilizer over a stabilized encode. Prevent freezing or excessive damping by comparing direction, distance travelled, entry and exit speeds against the original.
+
 For retiming (`fx.py ramp` or NLE speed ramps), stabilize in source space first, then map source timestamps to output time. Place acceleration in travel and release at the important detail. Use real high-frame-rate frames first. Test optical flow against multi-sample shutter blending around fast limbs, fences, glass, fine spokes and occlusion. Reject invented anatomy, doubled hands, jumping rails and smeared lettering. Avoid stacking smoothing in camera, editor and export.
 
 ---

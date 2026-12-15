@@ -1,6 +1,6 @@
 ---
 name: video-editing
-description: Plan, cut, style-clone, color grade, sound-design, composite VFX, generate hybrid motion graphics, QA and finish story-led video from real footage, dialogue and music. Use for film, commercials, reels, TikToks/Shorts, property tours, vlogs, interviews, podcasts, documentaries, tutorials and performance edits — including velocity-matched Cut-the-Curve transitions, speed ramps with optical shutter blur, 8-DOF homography & zoom-through portal VFX, text-behind-subject, forensic reference style cloning, procedural sound design & auto-ducking mix, 3D LUTs + optical film halation, smart auto-reframe, 4-layer QA and DaVinci Resolve / FCPXML / OTIO handoff. Skip unrelated software advice and trivial single-command file format conversions.
+description: Stabilize shaky footage, fix drifting text and props, plan, cut, style-clone, color grade, sound-design, composite VFX, generate hybrid motion graphics, QA and finish story-led video from real footage, dialogue and music. Use for film, commercials, reels, TikToks/Shorts, property tours, vlogs, interviews, podcasts, documentaries, tutorials and performance edits — including velocity-matched Cut-the-Curve transitions, speed ramps with optical shutter blur, 8-DOF homography & zoom-through portal VFX, text-behind-subject, forensic reference style cloning, procedural sound design & auto-ducking mix, 3D LUTs + optical film halation, smart auto-reframe, 4-layer QA and DaVinci Resolve / FCPXML / OTIO handoff. Skip unrelated software advice and trivial single-command file format conversions.
 ---
 
 # Video Editing
@@ -38,7 +38,18 @@ Every request enters through one primary lane (combine lanes cleanly when a proj
 - **Practical VFX & crazy illusions:** Use [practical effects](references/effects.md) for 8-DOF homography screen/wall inserts, **frame-in-frame zoom-through portals**, isolated single-object time-stops, beat-cued prop reveals with foreground holdout mattes, **text-behind-subject** rotoscoping, beat-reactive optical hits (capped so impact stays rare) and disciplined selective AI augmentation.
 - **Restraint test:** Once an effect works, remove one embellishment and audition both versions at matched loudness. Keep the stronger reading — even when it is the simpler one.
 
-## 3. Verify, finish and remember
+## 3. Keep camera motion and attachments believable
+
+Apply this sequence in Resolve, Fusion, other editors and custom scripts. Keep a shot list with frame ranges, real cuts, intended motion, reveal cues and one entry per visible hold. Frame zero is the first decoded frame. Ends are exclusive.
+
+1. **Get the plate right.** Choose sharp moving footage. Check it at full size before adding anything. For drone-like travel use [glide](references/camera.md) per continuous take before retiming or adding graphics. Check the encoded result. Preserve purposeful travel, straight lines and useful detail. Reject visible bobbing, rolling wobble, zoom pulses, smeared speed changes or borders. Trim, re-solve or replace a bad take. Never carry a failed track forward.
+2. **Name the anchor before animating.** Screen labels stay at fixed delivery pixels. Physical type follows all four corners of its own surface. Each standing prop follows the point where it touches the support. Track the pot, cups, utensils and shadow contacts separately from the backsplash, floor or wall. Use [attachment checks](references/effects.md) for perspective and independent verification. Keep camera motion and reveal animation separate. Apply each transform once. Smoothing only the graphic causes lag.
+3. **Inspect the entire hold.** Check every settled frame through the last frame before the cut. Inspect entrances, temporary occlusions, reappearances and exits frame by frame. Count separate holds from the timeline before building the manifest. Preserve a matching clean pass. Compare masks, reflections, cast shadows, depth, grain, focus and motion blur in motion. Drop any addition that gives away the composite.
+4. **Verify the delivered pixels.** For smooth shots use `python scripts/check_cut.py final.mp4 --strict --cuts 90,210 --holds 3 --anchors final.anchors.json`. Replace the example cuts and count. Omit cuts for a single shot. Use `--holds 0` only when there are no attachments. For intentionally rough moves, verify smooth spans separately and review each exception in motion. Repeat after any reframe, speed change, export or replacement.
+
+Treat missing coverage, drift, shake and warnings as open issues. Locate the worst frame, fix its cause, render a fresh proof and repeat the check. If evidence is unavailable, identify the remaining interval and limitation. Never label an unchecked shot verified.
+
+## 4. Verify, finish and remember
 
 Read [review and handoff](references/review.md) for the **4-Layer QA Ladder**, auto-fix whitelist (max 3 rounds), Resolve 20/21 scripting traps and FCPXML/OTIO delivery:
 
@@ -49,4 +60,4 @@ Read [review and handoff](references/review.md) for the **4-Layer QA Ladder**, a
 
 ## Local toolkit
 
-All 17 local tools live in `scripts/` and require only Python 3.10+, `numpy`, `scipy`, `opencv-python-headless` and `ffmpeg`/`ffprobe` (zero mandatory cloud APIs). See [tool recipes](references/tools.md) for exact commands, JSON specs, dependencies and limitations. Use the host NLE or motion engine whenever its native tools produce the stronger result.
+All 18 local scripts live in `scripts/` and require only Python 3.10+, `numpy`, `scipy`, `opencv-python-headless` and `ffmpeg`/`ffprobe` (zero mandatory cloud APIs). See [tool recipes](references/tools.md) for exact commands, JSON specs, dependencies and limitations. Use the host NLE or motion engine whenever its native tools produce the stronger result.

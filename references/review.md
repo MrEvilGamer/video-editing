@@ -13,7 +13,13 @@ Read relevant history before cutting (`python scripts/ledger.py show`). Keep pri
 
 ## 2. The 4-Layer QA Ladder (`scripts/check_cut.py`)
 
-Roughly half of real editing flaws are audible (clipped words, breathy dead air, butt-splice clicks, quiet mixes, missing hits) rather than visible on stills. Spend verification cheap → targeted on the **actual encoded file** — render logs lie:
+Start with the **actual encoded file**. Inspect the picture in motion and listen for clipped words, unintended pauses, clicks, missing hits and mix changes.
+
+For a smooth edit, use `python scripts/check_cut.py final.mp4 --strict --cuts 90,158 --holds 3 --anchors final.anchors.json` with the cut list and hold count from the timeline. Include the delivery settings from L1 where applicable. Review [camera motion](camera.md) and [the attachment manifest](effects.md) before sign-off. If the edit has intentionally rough motion, still run the deep check, audit all attachments and verify each smooth span with `motion.py --first F --end E --verify`. Document the intentional exceptions.
+
+- Reconcile the manifest with each title, physical insert, base contact and reappearance on the timeline. The software cannot discover an omitted layer by itself. Independently inspect the first placement, reveal, settled hold, occluder edges and last visible frame. A tracker can follow the wrong surface confidently.
+- Log each shot's source interval, zoom, measured before/after p95, peak frame, weak frames and each insert's peak error and coverage. Repair any failure and repeat on the newly encoded output. A basic technical pass or a smooth model prediction leaves motion and attachment quality open.
+- Play all seams at normal speed, then step through the last and first frames. Match the subject's position, apparent speed and direction. Remove a stutter frame or change the edit point before trying a transition. Protect dialogue sync, sung syllables, ambience and musical tails. Check face detail, focus, color shifts, exposure pulses, masks, shadows and grain after the final scale and grade.
 
 ```text
 L1  Technical & Signal  check_cut.py <export.mp4> --deep --audio --peak -1 --lufs -14

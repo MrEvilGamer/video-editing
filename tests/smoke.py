@@ -1,4 +1,4 @@
-"""End-to-end local checks covering all 17 scripts on synthetic video, audio, LUTs, mattes and EDLs."""
+"""End-to-end local checks covering all 18 scripts on synthetic video, audio, LUTs, mattes and EDLs."""
 
 import csv
 import json
@@ -103,7 +103,7 @@ def main():
         with (d / "c.csv").open() as f:
             r = next(r for r in csv.DictReader(f) if r["label"] == "one")
             assert int(r["sample"]) == 48048 and int(r["frame"]) == 30 and float(r["frame_error_ms"]) == 0
-        print("[1/12] Audio delay, drift PPM, silence, collision and rational frame timing passed")
+        print("[1/13] Audio delay, drift PPM, silence, collision and rational frame timing passed")
 
         # 2. Single-object time-stop retime curve + rotor pitch-mapped sound
         call(
@@ -121,7 +121,7 @@ def main():
         assert curve[35]["open_frame"] == curve[35]["close_frame"]
         rot_wav = call("sound_fx", "rotor", "rotor.wav", "--curve", "rotor.csv", "--fps", 30)
         assert Path(rot_wav["file"]).is_file() and abs(rot_wav["duration"] - 2.4) < 0.05
-        print("[2/12] Single-object braking, angular phase and rotor-coupled audio passed")
+        print("[2/13] Single-object braking, angular phase and rotor-coupled audio passed")
 
         # 3. Synthetic moving footage + stabilization + seams + resize + check_cut
         w, h, n = 320, 180, 60
@@ -154,7 +154,7 @@ def main():
         check = call("check_cut", "larger.mp4", "--size", "640x360", "--fps", 30, "--frames", 45, "--audio")
         assert not check["errors"] and not check["review"] and check["verdict"] == "PASS", check
         call("resize", "raw.mp4", "larger.mp4", "--end", 4, "--long-edge", 640, fail=True)
-        print("[3/12] Stabilization, seam strips, crop refusal, resize and basic QA passed")
+        print("[3/13] Stabilization, seam strips, crop refusal, resize and basic QA passed")
 
         # 4. Stage.py: similarity props + holdout occlusion AND 8-DOF homography + 4-corner video quad
         ref = 27
@@ -180,6 +180,7 @@ def main():
                     "plate": f"{j}.png", "in": ["first", "second"][j], "out": ["lift", 54][j],
                     "track": [[12, 12], [307, 12], [307, 166], [12, 166]],
                     "mask": [[cx - 20, 70], [cx + 20, 70], [cx + 20, 112], [cx - 20, 112]],
+                    "pin": [cx, 102],
                 }
             )
         (d / "props.json").write_text(json.dumps(spec))
@@ -216,7 +217,12 @@ def main():
         (d / "screen.json").write_text(json.dumps(hspec))
         hres = call("stage", "raw.mp4", "screen.json", "screen_staged.mp4")
         assert hres["modes"] == ["homography"] and Path(hres["file"]).is_file()
-        print("[4/12] Planar similarity + holdout occlusion AND 8-DOF homography video quad passed")
+        del hspec["mode"]
+        hspec["items"][0]["track"] = [[12, 12], [79, 12], [79, 166], [12, 166]]
+        (d / "one-edge.json").write_text(json.dumps(hspec))
+        call("stage", "raw.mp4", "one-edge.json", "drift.mp4", fail=True)
+        assert not (d/"drift.mp4").exists()
+        print("[4/13] Planar similarity + holdout occlusion AND 8-DOF homography video quad passed")
 
         # 5. fx.py: speed ramp with shutter blur, Cut-the-Curve transitions (with impulse sync check!), portal & beat FX
         ramp = call("fx", "ramp", "raw.mp4", "ramped.mp4", "--keyframes", "0:1,15:1,28:3.5,45:0.45,59:1", "--samples", 3)
@@ -305,7 +311,7 @@ def main():
         bt = call("fx", "beat", "raw.mp4", "beat_pulse.mp4", "--at", "10,25,40", "--mode", "slam", "--max-slams", 3)
         assert Path(bt["file"]).is_file()
         call("fx", "beat", "raw.mp4", "too_many.mp4", "--at", "5,15,25,35", "--mode", "slam", "--max-slams", 3, fail=True)
-        print("[5/12] Speed ramps, 0ms-sync transitions (incl. 75% luma & single-audio), strict portal & slam cap passed")
+        print("[5/13] Speed ramps, 0ms-sync transitions (incl. 75% luma & single-audio), strict portal & slam cap passed")
 
         # 6. grade.py: synthetic 3D .cube LUT + optical film halation + bloom + grain + split A/B
         lut_lines = ["TITLE \"WarmTest\"", "LUT_3D_SIZE 2"]
@@ -320,7 +326,7 @@ def main():
             "--halation", 0.4, "--bloom", 0.25, "--grain", 0.2, "--vignette", 0.25, "--split",
         )
         assert Path(gr["file"]).is_file() and gr["split_ab"] is True
-        print("[6/12] 3D .cube LUT trilinear grading, optical halation, grain and A/B split passed")
+        print("[6/13] 3D .cube LUT trilinear grading, optical halation, grain and A/B split passed")
 
         # 7. sound_fx.py: procedural SFX synth (subdrop low-end check) + auto-ducking mixer + 2-pass loudnorm
         sub = call("sound_fx", "synth", "sub.wav", "--kind", "subdrop", "--duration", 0.9, "--freq", 85)
@@ -345,7 +351,7 @@ def main():
         mx = call("sound_fx", "mix", "mix.json", "master.wav")
         assert Path(mx["file"]).is_file() and mx["auto_ducked"] is True
         assert abs(mx["measured"]["LUFS"] - (-14.0)) < 2.2 and mx["measured"]["dBTP"] <= -0.5, mx
-        print("[7/12] Procedural SFX synth, sub-bass audit, auto-ducking mix and 2-pass loudnorm passed")
+        print("[7/13] Procedural SFX synth, sub-bass audit, auto-ducking mix and 2-pass loudnorm passed")
 
         # 8. analyze_ref.py: forensic reference deconstructor
         ref_seq = seq[:25] + seq_b[:25] + seq[25:50]
@@ -355,14 +361,14 @@ def main():
         assert (d / "ref_out" / "blueprint.json").is_file()
         assert (d / "ref_out" / "cuts-strip.jpg").is_file()
         assert (d / "ref_out" / "audio-profile.png").is_file()
-        print("[8/12] Forensic style-clone deconstructor (cuts, palette, sheets, spectrogram) passed")
+        print("[8/13] Forensic style-clone deconstructor (cuts, palette, sheets, spectrogram) passed")
 
         # 9. reframe.py: smart subject-tracked reframing (crop, blur-pad, compare)
         rf1 = call("reframe", "clip_b.mp4", "vert_crop.mp4", "--aspect", "9:16", "--mode", "crop", "--height", 320)
         assert rf1["output_size"] == [180, 320]
         rf2 = call("reframe", "clip_b.mp4", "vert_cmp.mp4", "--aspect", "9:16", "--mode", "compare", "--height", 320)
         assert rf2["output_size"] == [360, 320]
-        print("[9/12] Subject-tracked smart reframing (crop + blur-pad compare) passed")
+        print("[9/13] Subject-tracked smart reframing (crop + blur-pad compare) passed")
 
         # 10. cut_plan.py + export_nle.py: silence tightening, word remapping, assembly & FCPXML/OTIO export
         # 4s clip where seconds 1.2..2.8 are dead silent
@@ -438,7 +444,7 @@ def main():
             assert len(tl_f.tracks) == 2
         except ImportError:
             pass
-        print("[10/12] Dual silence+RMS cut planner, mixed-rate markers, FCPXML 1.10 & OTIO Clip.2 passed")
+        print("[10/13] Dual silence+RMS cut planner, mixed-rate markers, FCPXML 1.10 & OTIO Clip.2 passed")
 
         # 11. captions.py: ASS karaoke burn-in + Text-Behind-Subject compositing
         cap_ass = call(
@@ -456,7 +462,7 @@ def main():
             "--text", "EPIC", "--holdout", "fg-{frame}.png", "--y", 0.48, "--scale", 0.30,
         )
         assert Path(beh["file"]).is_file() and beh["mean_letter_visibility"] is not None
-        print("[11/12] Kinetic ASS karaoke burn-in and Text-Behind-Subject compositing passed")
+        print("[11/13] Kinetic ASS karaoke burn-in and Text-Behind-Subject compositing passed")
 
         # 12. check_cut.py --deep --inspect + private ledger separation
         bad_seq = [f.copy() for f in seq[:45]]
@@ -476,8 +482,11 @@ def main():
         call("ledger", *add, "--kind", "candidate")
         mem = call("ledger", "show", "--limit", "1")
         assert mem["last_approved"]["kind"] == "approved" and mem["recent"][0]["kind"] == "candidate"
-        print("[12/12] 4-layer deep QA (flash/black/inspect packet) and private ledger separation passed")
-        print("ALL 12 END-TO-END SUITES PASSED!")
+        print("[12/13] 4-layer deep QA (flash/black/inspect packet) and private ledger separation passed")
+        sp.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
+               cwd=ROOT, check=True)
+        print("[13/13] Encoded stabilization and attachment regression checks passed")
+        print("ALL 13 END-TO-END SUITES PASSED!")
 
 
 if __name__ == "__main__":

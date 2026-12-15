@@ -3,6 +3,7 @@
 import argparse
 import csv
 from fractions import Fraction
+from itertools import islice
 from pathlib import Path
 
 from media import aperture, cli, cv, frames, json, np, probe, render, video
@@ -26,10 +27,44 @@ def bitmap(path, w=None, h=None):
     return im
 
 
-def fit(a, b, p, mode="similarity"):
-    q, ok, _ = cv.calcOpticalFlowPyrLK(a, b, p, None, winSize=(23, 23), maxLevel=3)
-    r, back, _ = cv.calcOpticalFlowPyrLK(b, a, q, None, winSize=(23, 23), maxLevel=3)
+def distributed_points(gray, mask, cols=6, rows=4, per_cell=20):
+    """Retain features across the plane even when one logo has the strongest contrast."""
+    x, y, w, h = cv.boundingRect(mask)
+    if w == 0 or h == 0:
+        return None
+    sl = np.s_[y:y+h, x:x+w]
+    pts = cv.goodFeaturesToTrack(gray[sl], 4000, 0.005, 4, mask=mask[sl], blockSize=7)
+    if pts is None:
+        return None
+    cells = (pts[:, 0, :] * [cols / w, rows / h]).astype(int)
+    counts = np.zeros((cols, rows), int)
+    selected = []
+    for i, (u, v) in enumerate(cells):
+        if counts[u, v] < per_cell:
+            selected.append(i)
+            counts[u, v] += 1
+    return pts[selected] + np.float32([x, y])
+
+
+def supported(points, pins):
+    if pins is None or len(pins) == 0:
+        return True
+    hull = cv.convexHull(points)
+    margin = 0.08 * np.linalg.norm(np.ptp(points, axis=0))
+    return all(cv.pointPolygonTest(hull, tuple(pin), True) >= -margin for pin in pins)
+
+
+def fit(a, b, p, mode="similarity", seed=None, check=None, support_pins=None):
+    """Always measure from the reference. A previous fit may seed LK, never replace a lost solve."""
+    args = dict(winSize=(23, 23), maxLevel=3)
+    guess = None
+    if seed is not None:
+        guess = cv.perspectiveTransform(p, seed)
+        args["flags"] = cv.OPTFLOW_USE_INITIAL_FLOW
+    q, ok, _ = cv.calcOpticalFlowPyrLK(a, b, p, guess, **args)
+    r, back, _ = cv.calcOpticalFlowPyrLK(b, a, q, p.copy() if seed is not None else None, **args)
     good = (ok[:, 0] > 0) & (back[:, 0] > 0) & (np.linalg.norm(p - r, axis=2)[:, 0] < 1.1)
+    good &= ((q[:, 0] >= 0) & (q[:, 0] < b.shape[::-1])).all(axis=1)
     if good.sum() < 12:
         return None
     src = p[good, 0, :]
@@ -41,11 +76,23 @@ def fit(a, b, p, mode="similarity"):
         keep = inliers.ravel() > 0
         if (np.ptp(src[keep], axis=0) < np.ptp(p[:, 0], axis=0) * 0.45).any():
             return None
+        hull = cv.convexHull(src[keep])
+        if cv.contourArea(hull) < max(24, 0.3 * cv.contourArea(cv.convexHull(p))):
+            return None
+        if not supported(src[keep], support_pins):
+            return None
         proj = cv.perspectiveTransform(src[keep][None, :, :], H)[0]
         if np.median(np.linalg.norm(proj - dst[keep], axis=1)) > 1.2:
             return None
-        det = np.linalg.det(H[:2, :2])
-        if not 0.35 < abs(det) < 3.0 or abs(H[2, 2]) < 1e-6:
+        if not np.isfinite(H).all() or abs(H[2, 2]) < 1e-6:
+            return None
+        # Test local scale and handedness on the actual surface, not at image origin.
+        samples = src[keep] if check is None else np.vstack([src[keep], check])
+        denom = samples @ H[2, :2] + H[2, 2]
+        if np.min(abs(denom)) < 1e-6:
+            return None
+        jac = np.linalg.det(H) / denom**3
+        if not np.all((jac > 0.35) & (jac < 3.0)):
             return None
         return H / H[2, 2], float(inliers.sum() / len(p))
     # Default: similarity (4-DOF) for small, low-perspective camera moves.
@@ -53,6 +100,8 @@ def fit(a, b, p, mode="similarity"):
     if m is None or inliers.sum() < max(12, 0.42 * len(p)):
         return None
     keep = inliers.ravel() > 0
+    if not supported(src[keep], support_pins):
+        return None
     if (np.ptp(src[keep], axis=0) < np.ptp(p[:, 0], axis=0) * 0.5).any():
         return None
     residual = np.linalg.norm(src[keep] @ m[:, :2].T + m[:, 2] - dst[keep], axis=1)
@@ -79,11 +128,23 @@ def blend_layer(base, fg_rgb, alpha, mode):
     raise ValueError(f"Unsupported blend mode: {mode}")
 
 
+def warp_insert(rgb, alpha, transform, size, feather):
+    """Filter color in premultiplied form so invisible RGB cannot bleed into a moving edge."""
+    rgba = np.dstack((rgb * alpha[:, :, None], alpha))
+    warped = cv.warpPerspective(rgba, transform, size, flags=cv.INTER_LINEAR)
+    if feather > 0:
+        soft = cv.GaussianBlur(warped, (0, 0), feather)
+        edge = (soft[:, :, 3] < 0.99999) & (soft[:, :, 3] > 0)
+        warped[edge] = soft[edge]
+    a = warped[:, :, 3:]
+    return warped[:, :, :3] / np.maximum(a, 1e-6), a
+
+
 def load_video_frames(path, start, count, loop=True):
     """Decode needed frames from a video insert into memory (for short <=12s proof inserts)."""
     vp, vdoc = probe(path)
     vv, _ = video(vdoc)
-    seq = [img.copy() for _, img in frames(vp, vv, start, None)]
+    seq = [img.copy() for _, img in islice(frames(vp, vv, start, None), count)]
     if not seq:
         raise ValueError(f"Empty video plate at {path}")
     if len(seq) < count and not loop:
@@ -109,8 +170,8 @@ def main():
         raise ValueError("Choose a continuous proof up to 12 seconds with an in-range reference")
     if not spec.get("items"):
         raise ValueError("Add at least one item")
-    default_mode = spec.get("mode", "similarity")
-    if default_mode not in ("similarity", "homography"):
+    default_mode = spec.get("mode")
+    if default_mode is not None and default_mode not in ("similarity", "homography"):
         raise ValueError("mode must be similarity or homography")
     cv.setRNGSeed(12)
     # Bind only events chosen by a listener. A detected transient cannot name a prop.
@@ -126,10 +187,8 @@ def main():
                 if Fraction(row["fps"]) != fps or row["label"] in cues:
                     raise ValueError("Check cue rate and use a unique name per event")
                 cues[row["label"]] = int(row["frame"]) + zero
-    ((_, reference),) = frames(path, v, ref, ref + 1, small=960)
-    H, W = reference.shape
-    scale = np.diag([w / W, h / H, 1])
-    inv_scale = np.linalg.inv(scale)
+    # Keep tracking thresholds in output pixels, including on UHD shots.
+    ((_, reference),) = frames(path, v, ref, ref + 1, small=max(w, h))
     tracks = {}
     layers = []
     for item in spec["items"]:
@@ -141,7 +200,7 @@ def main():
             stop = cues[stop]
         if not all(type(i) == int for i in [start, stop]) or not first <= start < stop <= end:
             raise ValueError("Check the in and out frames of each prop")
-        mode = item.get("mode", default_mode)
+        mode = item.get("mode", default_mode or ("homography" if "quad" in item else "similarity"))
         if mode not in ("similarity", "homography"):
             raise ValueError("Item mode must be similarity or homography")
         blend = item.get("blend", "normal")
@@ -158,19 +217,21 @@ def main():
         key = (mode, track.tobytes())
         if key not in tracks:
             region = np.zeros_like(reference)
-            cv.fillPoly(region, [np.rint(track * [W / w, H / h]).astype(np.int32)], 255)
-            pts = cv.goodFeaturesToTrack(reference, 300, 0.008, 5, mask=region, blockSize=5)
+            cv.fillPoly(region, [np.rint(track).astype(np.int32)], 255)
+            pts = distributed_points(reference, region)
             if pts is None or len(pts) < 14:
                 raise ValueError("Select a broader texture patch on the same plane")
-            tracks[key] = {"mode": mode, "points": pts, "mats": {}, "minimum": 1.0}
+            tracks[key] = {"mode": mode, "points": pts, "mats": {}, "minimum": 1.0, "check": [], "pins": []}
         feather = float(item.get("feather", 1))
         if not 0 <= feather <= 20:
             raise ValueError("Use a feather sigma from 0 to 20 display pixels")
         if "quad" in item:
             # 4-corner perspective insert (image or moving video plate) into tracked plane.
             quad = polygon(item["quad"], w, h)
-            if quad.shape[0] != 4:
+            if quad.shape[0] != 4 or not cv.isContourConvex(quad) or cv.contourArea(quad, oriented=True) <= 0:
                 raise ValueError("quad requires exactly four [x,y] corners (TL, TR, BR, BL)")
+            tracks[key]["check"].extend(quad)
+            tracks[key]["pins"].extend(quad)
             if "video" in item:
                 vframes = load_video_frames(
                     base / item["video"],
@@ -227,6 +288,13 @@ def main():
         else:
             # Classic full-frame photographed prop plate with reference-frame polygon mask.
             mask = polygon(item["mask"], w, h)
+            tracks[key]["check"].extend(mask)
+            if "pin" in item:
+                pin = np.asarray(item["pin"], dtype=np.float32)
+                if (pin.shape != (2,) or not np.isfinite(pin).all()
+                        or cv.pointPolygonTest(mask, tuple(pin), False) < 0):
+                    raise ValueError("Place the contact pin inside the prop mask")
+                tracks[key]["pins"].append(pin)
             im = bitmap(base / item["plate"], w, h)
             if im.ndim != 3 or im.shape[2] not in (3, 4):
                 raise ValueError("Use RGB or straight-alpha RGBA")
@@ -259,16 +327,17 @@ def main():
                 }
             )
 
-    for i, b in frames(path, v, first, end, small=960):
+    for i, b in frames(path, v, first, end, small=max(w, h)):
         for j, t in enumerate(tracks.values()):
-            pair = fit(reference, b, t["points"], mode=t["mode"])
+            pair = fit(reference, b, t["points"], mode=t["mode"], check=t["check"],
+                       support_pins=t["pins"])
             if pair is None:
                 raise ValueError(
                     f"Track {j + 1} lost at frame {i}. Shorten, retrack or use a manual planar solve."
                 )
             m, score = pair
             t["minimum"] = min(t["minimum"], score)
-            t["mats"][i] = scale @ m @ inv_scale
+            t["mats"][i] = m
 
     def envelope(i, layer):
         gain = layer["opacity"]
@@ -311,11 +380,8 @@ def main():
                 else:
                     src_rgb = layer["rgb"]
                     src_a = layer["alpha"]
-                warped_rgb = cv.warpPerspective(src_rgb, m, (w, h), flags=cv.INTER_LINEAR)
-                warped_a = cv.warpPerspective(src_a, m, (w, h), flags=cv.INTER_LINEAR)
-                if layer["feather"] > 0:
-                    warped_a = cv.GaussianBlur(warped_a, (0, 0), layer["feather"])
-                image = blend_layer(image, warped_rgb, warped_a[:, :, None] * gain, layer["blend"])
+                warped_rgb, warped_a = warp_insert(src_rgb, src_a, m, (w, h), layer["feather"])
+                image = blend_layer(image, warped_rgb, warped_a * gain, layer["blend"])
         if spec.get("holdout"):
             matte = bitmap(base / spec["holdout"].replace("{frame}", f"{i:06d}"), w, h)
             if matte.ndim != 2:
@@ -329,6 +395,7 @@ def main():
         json.dumps(
             {
                 "file": out,
+                "attachment_check": "NOT_CHECKED: verify rendered pixels separately with check_cut.py --anchors",
                 "modes": [t["mode"] for t in tracks.values()],
                 "intervals": [[r["start"], r["stop"]] for r in layers],
                 "minimum_inlier_fraction": [round(t["minimum"], 3) for t in tracks.values()],
