@@ -218,22 +218,64 @@ def main():
         assert hres["modes"] == ["homography"] and Path(hres["file"]).is_file()
         print("[4/12] Planar similarity + holdout occlusion AND 8-DOF homography video quad passed")
 
-        # 5. fx.py: speed ramp with shutter blur, Cut-the-Curve transitions, portal & beat FX
+        # 5. fx.py: speed ramp with shutter blur, Cut-the-Curve transitions (with impulse sync check!), portal & beat FX
         ramp = call("fx", "ramp", "raw.mp4", "ramped.mp4", "--keyframes", "0:1,15:1,28:3.5,45:0.45,59:1", "--samples", 3)
-        assert Path(ramp["file"]).is_file() and ramp["output_frames"] >= 20
+        assert Path(ramp["file"]).is_file() and ramp["output_frames"] >= 20 and ramp["audio"] == "omitted_variable_speed"
+
+        # Synchronized 1000 Hz impulse test at exact t=1.000s on two 2-second 30fps clips
+        t2 = np.arange(48000 * 2) / 48000.0
+        imp = np.zeros_like(t2)
+        imp[48000 : 48000 + 4800] = np.sin(2 * np.pi * 1000 * t2[:4800]) * 20000
+        wav("imp.wav", imp)
+        make_mp4("imp_a.mp4", seq, "imp.wav", 30)
+        make_mp4("imp_b.mp4", seq_b + seq_b[:15], "imp.wav", 30)
+
+        def find_bursts(mp4_file):
+            raw_a = sp.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-i", str(d / mp4_file), "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"],
+                check=True,
+                stdout=sp.PIPE,
+            ).stdout
+            sig = np.abs(np.frombuffer(raw_a, "<f4"))
+            above = np.where(sig > 0.25)[0]
+            starts = []
+            for idx_s in above:
+                if not starts or idx_s - starts[-1] > 24000:
+                    starts.append(int(idx_s))
+            return [s / 48000.0 for s in starts]
+
         for st in ("zoom-through", "whip-left", "rack-focus", "luma-wipe"):
-            tr = call("fx", "transition", "raw.mp4", "clip_b.mp4", f"tr_{st}.mp4", "--style", st, "--duration", 0.4)
-            assert Path(tr["file"]).is_file() and tr["total_frames"] > 60
+            tr = call("fx", "transition", "imp_a.mp4", "imp_b.mp4", f"tr_{st}.mp4", "--style", st, "--duration", 0.4)
+            assert Path(tr["file"]).is_file()
+            bursts = find_bursts(f"tr_{st}.mp4")
+            assert len(bursts) == 2, (st, bursts)
+            expected_b = 2.60 if st == "luma-wipe" else 3.00  # 12f=0.40s overlap for luma-wipe; 0ms shift for hard-seam!
+            assert abs(bursts[0] - 1.00) < 0.015 and abs(bursts[1] - expected_b) < 0.015, (st, bursts, expected_b)
+
+        # Portal tracking: strict refusal on featureless uniform gray clip without --static, success with --static, and synced audio on textured clip
+        gray_seq = [np.full((h, w, 3), 128, dtype=np.uint8) for _ in range(36)]
+        make_mp4("gray.mp4", gray_seq, "a.wav", 30)
+        call(
+            "fx", "portal", "gray.mp4", "clip_b.mp4", "portal_fail.mp4",
+            "--quad", "90,40;230,45;225,135;85,130", "--zoom-start", 10, "--zoom-frames", 10,
+            fail=True,
+        )
+        po_static = call(
+            "fx", "portal", "gray.mp4", "clip_b.mp4", "portal_static.mp4",
+            "--quad", "90,40;230,45;225,135;85,130", "--zoom-start", 10, "--zoom-frames", 10, "--static",
+        )
+        assert po_static["tracked"] is False and po_static["audio_mode"] == "concat_edge_fade"
         po = call(
             "fx", "portal", "raw.mp4", "clip_b.mp4", "portal.mp4",
             "--quad", "90,40;230,45;225,135;85,130", "--zoom-start", 14, "--zoom-frames", 12,
         )
-        assert Path(po["file"]).is_file() and po["portal_cut_frame"] == 26
+        assert Path(po["file"]).is_file() and po["portal_cut_frame"] == 26 and po["tracked"] is True
+        assert po["feature_count"] >= 14 and po["minimum_inlier_fraction"] >= 0.4 and po["audio_mode"] == "concat_edge_fade"
+
         bt = call("fx", "beat", "raw.mp4", "beat_pulse.mp4", "--at", "10,25,40", "--mode", "slam", "--max-slams", 3)
         assert Path(bt["file"]).is_file()
-        # Verify slam cap enforcement
         call("fx", "beat", "raw.mp4", "too_many.mp4", "--at", "5,15,25,35", "--mode", "slam", "--max-slams", 3, fail=True)
-        print("[5/12] Speed ramps, Cut-the-Curve transitions, zoom-through portal and beat slam cap passed")
+        print("[5/12] Speed ramps, 0ms-sync transitions, strict portal tracking+audio and slam cap passed")
 
         # 6. grade.py: synthetic 3D .cube LUT + optical film halation + bloom + grain + split A/B
         lut_lines = ["TITLE \"WarmTest\"", "LUT_3D_SIZE 2"]
@@ -314,15 +356,59 @@ def main():
         remapped = json.loads((d / "words_out.json").read_text())
         assert len(remapped) == 4 and remapped[2]["start"] < 2.2, remapped
 
-        exp = call(
-            "export_nle", "edl.json", "--cues", "c.csv", "--music", "bed.wav",
+        # Mixed-rate cue refusal by default + exact conversion with --resample-cues (integer & fractional)
+        call("rhythm", "cues", "a.wav", "--csv", "cues24.csv", "--fps", "24", "--cue", "1.0=sec_one")
+        call("rhythm", "cues", "a.wav", "--csv", "cues30.csv", "--fps", "30", "--cue", "1.0=sec_one")
+        call(
+            "export_nle", "edl.json", "--cues", "cues24.csv", "--fcpxml", "bad_rate.fcpxml", fail=True
+        )
+        exp_res = call(
+            "export_nle", "edl.json", "--cues", "cues24.csv", "--resample-cues", "--music", "bed.wav",
             "--name", "Smoke Edit", "--fcpxml", "edit.fcpxml", "--otio", "edit.otio",
         )
-        root_xml = ET.parse(exp["fcpxml"]).getroot()
+        assert exp_res["cues_resampled"] is True
+        root_xml = ET.parse(exp_res["fcpxml"]).getroot()
         assert root_xml.tag == "fcpxml" and root_xml.attrib["version"] == "1.10"
-        otio_doc = json.loads(Path(exp["otio"]).read_text())
+        mk_el = root_xml.find(".//marker")
+        assert mk_el is not None and mk_el.attrib["value"] == "sec_one"
+        # First segment starts at in_frame; marker at 1.0s on 30fps must be at (in_frame + 30) / 30 s, NOT +24!
+        edl_data = json.loads((d / "edl.json").read_text())
+        in0 = edl_data["segments"][0]["in_frame"]
+        from fractions import Fraction
+        mk_start = Fraction(mk_el.attrib["start"].rstrip("s"))
+        assert mk_start == Fraction(in0 + 30, 30), (mk_start, in0)
+
+        # Verify OTIO Clip.2 official schema (media_references dict + active_media_reference_key, NO singular media_reference)
+        otio_doc = json.loads(Path(exp_res["otio"]).read_text())
         assert otio_doc["OTIO_SCHEMA"] == "Timeline.1" and len(otio_doc["tracks"]["children"]) == 3
-        print("[10/12] Dual silence+RMS cut planner, word remapping, assembly and FCPXML/OTIO export passed")
+        first_clip = otio_doc["tracks"]["children"][0]["children"][0]
+        assert first_clip["OTIO_SCHEMA"] == "Clip.2"
+        assert "media_references" in first_clip and "media_reference" not in first_clip
+        assert first_clip["active_media_reference_key"] == "DEFAULT_MEDIA"
+        # Also test fractional rates (24000/1001 cues -> 30000/1001 EDL)
+        call("rhythm", "cues", "a.wav", "--csv", "cues23976.csv", "--fps", "24000/1001", "--cue", "1.001=frac_one")
+        edl_frac = dict(edl_data, fps="30000/1001")
+        (d / "edl_frac.json").write_text(json.dumps(edl_frac))
+        exp_frac = call(
+            "export_nle", "edl_frac.json", "--cues", "cues23976.csv", "--resample-cues",
+            "--fcpxml", "frac.fcpxml", "--otio", "frac.otio",
+        )
+        frac_xml = ET.parse(exp_frac["fcpxml"]).getroot()
+        fmk = frac_xml.find(".//marker")
+        assert fmk is not None and Fraction(fmk.attrib["start"].rstrip("s")) == Fraction((in0 + 30) * 1001, 30000), fmk.attrib
+        # If official opentimelineio is installed, round-trip read both OTIO files!
+        try:
+            import opentimelineio as otio_lib
+
+            tl = otio_lib.adapters.read_from_file(exp_res["otio"])
+            assert tl.name == "Smoke Edit" and len(tl.tracks) == 3
+            assert tl.tracks[0][0].media_reference.target_url.startswith("file://")
+            assert len(tl.tracks[0][0].markers) == 1
+            tl_f = otio_lib.adapters.read_from_file(exp_frac["otio"])
+            assert len(tl_f.tracks) == 2
+        except ImportError:
+            pass
+        print("[10/12] Dual silence+RMS cut planner, mixed-rate markers, FCPXML 1.10 & OTIO Clip.2 passed")
 
         # 11. captions.py: ASS karaoke burn-in + Text-Behind-Subject compositing
         cap_ass = call(

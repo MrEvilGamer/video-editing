@@ -4,7 +4,6 @@ import argparse
 import csv
 import subprocess as sp
 import tempfile
-from fractions import Fraction
 from pathlib import Path
 
 from media import aperture, cli, cv, frames, json, np, probe, render, render_sequence, video
@@ -134,6 +133,7 @@ def cmd_ramp(a):
             yield np.clip(np.rint(acc / len(offsets)), 0, 255).astype(np.uint8)
 
     out, count = render_sequence(a.destination, fps, (w, h), gen())
+    has_audio = any(s["codec_type"] == "audio" for s in doc["streams"])
     print(
         json.dumps(
             {
@@ -144,18 +144,43 @@ def cmd_ramp(a):
                 "shutter_deg": a.shutter,
                 "samples": samples,
                 "speed_range": [round(float(v_grid.min()), 3), round(float(v_grid.max()), 3)],
+                "audio": "omitted_variable_speed" if has_audio else "none",
+                "note": "Video-only variable-speed proof; blend adjacent frames can double fast edges—inspect at 100%.",
             },
             indent=2,
         )
     )
 
 
-def build_transition_audio(path_a, path_b, doc_a, doc_b, dur_a_s, dur_b_s, xfade_s, tmp_wav):
+def build_joined_audio(
+    path_a, path_b, doc_a, doc_b, start_a_s, dur_a_s, start_b_s, dur_b_s, overlap_s, tmp_wav
+):
+    """Join two audio clips with exact video-locked timing: concat+edge-fade for hard cuts, acrossfade ONLY when video overlaps."""
     has_a = any(s["codec_type"] == "audio" for s in doc_a["streams"])
     has_b = any(s["codec_type"] == "audio" for s in doc_b["streams"])
     if not (has_a and has_b):
-        return None
-    d = max(0.02, min(xfade_s, dur_a_s * 0.4, dur_b_s * 0.4))
+        return None, "none"
+    end_a = start_a_s + dur_a_s
+    end_b = start_b_s + dur_b_s
+    if overlap_s > 0.0:
+        d = max(0.01, min(overlap_s, dur_a_s * 0.45, dur_b_s * 0.45))
+        filt = (
+            f"[0:a:0]atrim=start={start_a_s:.6f}:end={end_a:.6f},asetpts=PTS-STARTPTS[a0];"
+            f"[1:a:0]atrim=start={start_b_s:.6f}:end={end_b:.6f},asetpts=PTS-STARTPTS[a1];"
+            f"[a0][a1]acrossfade=d={d:.6f}:c1=tri:c2=tri[out]"
+        )
+        mode = "acrossfade"
+    else:
+        # Zero-overlap hard picture join: preserve exact clip B timing (0 ms shift) with 8ms click-free edge fades!
+        fade = min(0.008, dur_a_s * 0.2, dur_b_s * 0.2)
+        filt = (
+            f"[0:a:0]atrim=start={start_a_s:.6f}:end={end_a:.6f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={max(0.0, dur_a_s - fade):.6f}:d={fade:.6f}[a0];"
+            f"[1:a:0]atrim=start={start_b_s:.6f}:end={end_b:.6f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fade:.6f}[a1];"
+            f"[a0][a1]concat=n=2:v=0:a=1[out]"
+        )
+        mode = "concat_edge_fade"
     cmd = [
         "ffmpeg",
         "-v",
@@ -167,9 +192,7 @@ def build_transition_audio(path_a, path_b, doc_a, doc_b, dur_a_s, dur_b_s, xfade
         "-i",
         str(path_b),
         "-filter_complex",
-        f"[0:a:0]atrim=0:{dur_a_s:.6f},asetpts=PTS-STARTPTS[a0];"
-        f"[1:a:0]atrim=0:{dur_b_s:.6f},asetpts=PTS-STARTPTS[a1];"
-        f"[a0][a1]acrossfade=d={d:.6f}:c1=tri:c2=tri[out]",
+        filt,
         "-map",
         "[out]",
         "-ar",
@@ -179,7 +202,7 @@ def build_transition_audio(path_a, path_b, doc_a, doc_b, dur_a_s, dur_b_s, xfade
         str(tmp_wav),
     ]
     sp.run(cmd, check=True)
-    return tmp_wav
+    return tmp_wav, mode
 
 
 def cmd_transition(a):
@@ -203,6 +226,7 @@ def cmd_transition(a):
         raise ValueError("Clips too short for requested transition duration")
     style = a.style
     travel = max(w, h) * 0.16
+    overlap = min(half * 2, len(seq_a) - 1, len(seq_b) - 1) if style == "luma-wipe" else 0
 
     def out_fx(img, u):
         # u in (0, 1] ramps toward the cut at u=1 with peak velocity at u=1
@@ -245,7 +269,7 @@ def cmd_transition(a):
         # u in [0, 1) decelerates from cut peak at u=0 to rest at u=1 (mirrored ease!)
         rem = 1.0 - u
         if style == "zoom-through":
-            e = rem**3.5  # expo/power out; Z sign STILL GROWING (0.72 -> 1.0)
+            e = rem**3.5  # Z sign STILL GROWING (0.72 -> 1.0)
             z = 1.0 - 0.28 * e
             return chromatic_shift(radial_zoom_blur(scale_frame(img, z), 0.14 * e), 4.0 * e)
         if style == "inverse-zoom":
@@ -255,7 +279,6 @@ def cmd_transition(a):
         if style.startswith("whip-"):
             e = rem**4
             d_axis = style.split("-")[1]
-            # Same direction of travel: enters from opposite side moving in the current!
             dx = {"left": travel, "right": -travel}.get(d_axis, 0.0) * e
             dy = {"up": travel, "down": -travel}.get(d_axis, 0.0) * e
             vel_dx = {"left": -1, "right": 1}.get(d_axis, 0) * 32.0 * (rem**3)
@@ -282,7 +305,6 @@ def cmd_transition(a):
 
     def gen():
         if style == "luma-wipe":
-            overlap = min(half * 2, len(seq_a) - 1, len(seq_b) - 1)
             for img in seq_a[: len(seq_a) - overlap]:
                 yield img
             for k in range(overlap):
@@ -290,7 +312,6 @@ def cmd_transition(a):
                 fa = seq_a[len(seq_a) - overlap + k].astype(np.float32)
                 fb = seq_b[k].astype(np.float32)
                 luma = cv.cvtColor(seq_b[k], cv.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-                # Smooth luminance threshold sweep
                 edge = 0.14
                 alpha = np.clip((luma - (1.0 - u) * (1.0 + edge) + edge) / edge, 0.0, 1.0)
                 alpha = cv.GaussianBlur(alpha, (0, 0), 2.5)[:, :, None]
@@ -298,7 +319,7 @@ def cmd_transition(a):
             for img in seq_b[overlap:]:
                 yield img
             return
-        # Cut-the-curve hard-seam transitions (zero crossfade mud; pure matched velocity!)
+        # Cut-the-curve hard-seam transitions (zero crossfade mud; exact frame & audio sync!)
         for idx, img in enumerate(seq_a):
             tail = len(seq_a) - idx
             if tail <= half:
@@ -314,9 +335,18 @@ def cmd_transition(a):
                 yield img
 
     with tempfile.TemporaryDirectory() as td:
-        xfade_s = (half * 2 / float(fps_a)) if style == "luma-wipe" else 0.04
-        wav_path = build_transition_audio(
-            pa, pb, doc_a, doc_b, len(seq_a) / float(fps_a), len(seq_b) / float(fps_a), xfade_s, Path(td) / "mix.wav"
+        overlap_s = overlap / float(fps_a)
+        wav_path, audio_mode = build_joined_audio(
+            pa,
+            pb,
+            doc_a,
+            doc_b,
+            0.0,
+            len(seq_a) / float(fps_a),
+            0.0,
+            len(seq_b) / float(fps_a),
+            overlap_s,
+            Path(td) / "mix.wav",
         )
         out, count = render_sequence(a.destination, fps_a, (w, h), gen(), audio_path=wav_path)
     print(
@@ -325,8 +355,9 @@ def cmd_transition(a):
                 "file": out,
                 "style": style,
                 "fps": str(fps_a),
-                "cut_frame": len(seq_a) - (half * 2 if style == "luma-wipe" else 0),
+                "cut_frame": len(seq_a) - overlap,
                 "total_frames": count,
+                "audio_mode": audio_mode,
             },
             indent=2,
         )
@@ -341,6 +372,30 @@ def parse_quad(s):
     if len(pts) != 4:
         raise ValueError("Provide 4 corners as 'x1,y1;x2,y2;x3,y3;x4,y4' (TL,TR,BR,BL)")
     return np.array(pts, dtype=np.float32)
+
+
+def fit_portal_homography(ref_gray, cur_gray, pts):
+    """Strict forward-backward LK + RANSAC homography check matching stage.py standards."""
+    q, ok, _ = cv.calcOpticalFlowPyrLK(ref_gray, cur_gray, pts, None, winSize=(23, 23), maxLevel=3)
+    r, ok2, _ = cv.calcOpticalFlowPyrLK(cur_gray, ref_gray, q, None, winSize=(23, 23), maxLevel=3)
+    good = (ok[:, 0] > 0) & (ok2[:, 0] > 0) & (np.linalg.norm(pts - r, axis=2)[:, 0] < 1.2)
+    if good.sum() < 14:
+        return None
+    src = pts[good, 0, :]
+    dst = q[good, 0, :]
+    H, inliers = cv.findHomography(src, dst, cv.RANSAC, 2.0)
+    if H is None or inliers is None or inliers.sum() < max(14, 0.40 * len(pts)):
+        return None
+    keep = inliers.ravel() > 0
+    if (np.ptp(src[keep], axis=0) < np.ptp(pts[:, 0], axis=0) * 0.45).any():
+        return None
+    proj = cv.perspectiveTransform(src[keep][None, :, :], H)[0]
+    if np.median(np.linalg.norm(proj - dst[keep], axis=1)) > 1.2:
+        return None
+    det = np.linalg.det(H[:2, :2])
+    if not 0.35 < abs(det) < 3.0 or abs(H[2, 2]) < 1e-6:
+        return None
+    return H / H[2, 2], float(inliers.sum() / len(pts))
 
 
 def cmd_portal(a):
@@ -368,56 +423,60 @@ def cmd_portal(a):
     ref_idx = a.reference if a.reference is not None else z_start
     if not 0 <= ref_idx < len(seq_a):
         raise ValueError("--reference out of range")
-    # Track quad across clip A up to z_start + z_frames using homography (or static if --static)
+    cv.setRNGSeed(12)
+
+    # Strict homography tracking: refuse immediately on featureless frames or track loss (never silently revert!)
     quads = {}
+    feature_count = 0
+    min_inlier_fraction = None
     if a.static:
         for i in range(z_start + z_frames):
             quads[i] = quad_ref.copy()
     else:
         ref_gray = cv.cvtColor(seq_a[ref_idx], cv.COLOR_BGR2GRAY)
-        # Mask out the portal interior so we track the surrounding wall/frame!
+        # Mask out portal interior so we track only the surrounding wall/frame
         mask = np.full((h, w), 255, dtype=np.uint8)
         cv.fillPoly(mask, [np.rint(quad_ref).astype(np.int32)], 0)
         pts = cv.goodFeaturesToTrack(ref_gray, 320, 0.008, 6, mask=mask, blockSize=5)
-        if pts is None or len(pts) < 12:
-            for i in range(z_start + z_frames):
+        feature_count = 0 if pts is None else len(pts)
+        if pts is None or feature_count < 14:
+            raise ValueError(
+                f"Insufficient trackable texture around portal on reference frame {ref_idx} "
+                f"(found {feature_count}, need >=14). Pass --static for a locked camera."
+            )
+        min_inlier_fraction = 1.0
+        for i in range(z_start + z_frames):
+            if i == ref_idx:
                 quads[i] = quad_ref.copy()
-        else:
-            for i in range(z_start + z_frames):
-                if i == ref_idx:
-                    quads[i] = quad_ref.copy()
-                    continue
-                g = cv.cvtColor(seq_a[i], cv.COLOR_BGR2GRAY)
-                q, ok, _ = cv.calcOpticalFlowPyrLK(ref_gray, g, pts, None, winSize=(23, 23), maxLevel=3)
-                r, ok2, _ = cv.calcOpticalFlowPyrLK(g, ref_gray, q, None, winSize=(23, 23), maxLevel=3)
-                good = (ok[:, 0] > 0) & (ok2[:, 0] > 0) & (np.linalg.norm(pts - r, axis=2)[:, 0] < 1.3)
-                H = None
-                if good.sum() >= 12:
-                    H, _ = cv.findHomography(pts[good, 0, :], q[good, 0, :], cv.RANSAC, 2.2)
-                quads[i] = (
-                    cv.perspectiveTransform(quad_ref[None, :, :], H)[0].astype(np.float32)
-                    if H is not None
-                    else quad_ref.copy()
+                continue
+            g = cv.cvtColor(seq_a[i], cv.COLOR_BGR2GRAY)
+            fit = fit_portal_homography(ref_gray, g, pts)
+            if fit is None:
+                raise ValueError(
+                    f"Portal track lost at frame {i}. Shorten shot, adjust --reference, "
+                    "or pass --static for a locked camera."
                 )
+            H, score = fit
+            min_inlier_fraction = min(min_inlier_fraction, score)
+            quads[i] = cv.perspectiveTransform(quad_ref[None, :, :], H)[0].astype(np.float32)
 
     full_corners = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
     settle = min(10, max(4, len(seq_b) // 4))
+    cut_frame = z_start + z_frames
 
     def gen():
         b_cursor = 0
         # Phase 1: Approach + plunge through tracked portal
-        for i in range(z_start + z_frames):
+        for i in range(cut_frame):
             base = seq_a[i].astype(np.float32)
             fb = seq_b[b_cursor % len(seq_b)]
             b_cursor += 1
             q = quads[i]
-            # Map live clip B cleanly into the 4 corners of the portal
             M_in = cv.getPerspectiveTransform(full_corners, q)
             warped_b = cv.warpPerspective(fb, M_in, (w, h), flags=cv.INTER_LINEAR).astype(np.float32)
             pmask = np.zeros((h, w), dtype=np.float32)
             cv.fillPoly(pmask, [np.rint(q).astype(np.int32)], 1.0)
             pmask = cv.GaussianBlur(pmask, (0, 0), 1.2)[:, :, None]
-            # Optional subtle glass reflection from original frame A
             refl = float(np.clip(a.reflection, 0.0, 0.5))
             portal_px = warped_b * (1.0 - refl) + np.maximum(warped_b, base) * refl
             comp = np.clip(np.rint(base * (1.0 - pmask) + portal_px * pmask), 0, 255).astype(np.uint8)
@@ -426,32 +485,52 @@ def cmd_portal(a):
             else:
                 u = (i - z_start + 1) / z_frames
                 e = u**3  # power3.in acceleration into portal
-                # Interpolate quad corners smoothly toward full screen -> camera dives through portal
-                # Warp so that points currently at `src_q` land at `full_corners` at u=1
                 src_q = full_corners * (1.0 - e) + q * e
                 M_dive = cv.getPerspectiveTransform(src_q, full_corners)
-                dived = cv.warpPerspective(comp, M_dive, (w, h), flags=cv.INTER_CUBIC, borderMode=cv.BORDER_REFLECT_101)
+                dived = cv.warpPerspective(
+                    comp, M_dive, (w, h), flags=cv.INTER_CUBIC, borderMode=cv.BORDER_REFLECT_101
+                )
                 yield radial_zoom_blur(dived, 0.12 * e)
-        # Phase 2: Full-res clip B continues at exact frame cursor with brief expo.out push settle!
+        # Phase 2: Full-res clip B continues at exact frame cursor with matched Z-push expo.out settle
         for k in range(b_cursor, len(seq_b)):
             img = seq_b[k]
             j = k - b_cursor
             if j < settle:
                 rem = 1.0 - j / settle
                 e = rem**3
-                z = 1.0 - 0.10 * e  # matches forward Z-push sign (growing 0.90 -> 1.0)
+                z = 1.0 - 0.10 * e
                 yield radial_zoom_blur(scale_frame(img, z), 0.08 * e)
             else:
                 yield img
 
-    out, count = render_sequence(a.destination, fps_a, (w, h), gen())
+    # Preserve exact 1:1 synced audio across the portal cut when both clips carry audio
+    with tempfile.TemporaryDirectory() as td:
+        b_rem = max(0, len(seq_b) - cut_frame)
+        wav_path, audio_mode = (None, "none")
+        if b_rem > 0:
+            wav_path, audio_mode = build_joined_audio(
+                pa,
+                pb,
+                doc_a,
+                doc_b,
+                0.0,
+                cut_frame / float(fps_a),
+                cut_frame / float(fps_a),
+                b_rem / float(fps_a),
+                0.0,
+                Path(td) / "portal.wav",
+            )
+        out, count = render_sequence(a.destination, fps_a, (w, h), gen(), audio_path=wav_path)
     print(
         json.dumps(
             {
                 "file": out,
-                "portal_cut_frame": z_start + z_frames,
+                "portal_cut_frame": cut_frame,
                 "total_frames": count,
                 "tracked": not a.static,
+                "feature_count": feature_count,
+                "minimum_inlier_fraction": round(min_inlier_fraction, 3) if min_inlier_fraction is not None else None,
+                "audio_mode": audio_mode,
             },
             indent=2,
         )
@@ -487,7 +566,6 @@ def cmd_beat(a):
     dirs = {hf: (float(rng.choice([-1, 1])), float(rng.choice([-1, 1]))) for hf in hits}
 
     def draw(i, x):
-        # Find most recent active hit within window
         active = [hf for hf in hits if 0 <= i - hf < win]
         if not active:
             return x

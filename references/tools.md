@@ -61,21 +61,21 @@ python scripts/motion.py steady.mp4
 ## 5. Speed ramps, Cut-the-Curve transitions, portals & beat FX (`fx.py`)
 
 ```sh
-# C1 smooth speed ramp with 180-deg 5-sample optical shutter motion blur:
+# C1 smooth speed ramp with 180-deg 5-sample optical shutter motion blur (short selects; video-only proof):
 python scripts/fx.py ramp take.mp4 ramped.mp4 --keyframes "0:1,15:1,25:5,45:0.35,60:1" --shutter 180 --samples 5
 
-# Velocity-matched Cut-the-Curve transitions (zoom-through | inverse-zoom | whip-left/right/up/down | rack-focus | flash-cut | luma-wipe | rgb-glitch):
+# Velocity-matched Cut-the-Curve transitions (hard-seam styles preserve 0ms audio sync via concat+edge-fade; luma-wipe uses matched acrossfade):
 python scripts/fx.py transition shotA.mp4 shotB.mp4 joined.mp4 --style zoom-through --duration 0.55
 python scripts/fx.py transition shotA.mp4 shotB.mp4 whip.mp4 --style whip-left --duration 0.45
 
-# Frame-in-frame tracked zoom-through portal (TL;TR;BR;BL corners on clip A):
+# Frame-in-frame tracked zoom-through portal (strict homography tracking refuses featureless/lost tracks; pass --static for locked shots; preserves synced audio):
 python scripts/fx.py portal room.mp4 drone.mp4 portal.mp4 --quad "520,210;980,220;975,640;515,630" --zoom-start 24 --zoom-frames 18 --reflection 0.08
 
 # Cue-driven beat-reactive FX (slam | pulse | flash | rgb; slams capped by --max-slams):
 python scripts/fx.py beat montage.mp4 punchy.mp4 --cues listened.csv --mode slam --strength 0.9 --max-slams 3
 ```
 
-See [motion](motion.md) and [effects](effects.md) for Vector Law Z scale-sign discipline and restraint caps.
+`ramp` and `portal` buffer decoded frames in memory—run them on short selects, inspect fast moving edges (hands, blades, text) at 100% for shutter-blend doubling, and handle variable-speed ramp sound on the timeline or via `sound_fx.py`. See [motion](motion.md) and [effects](effects.md) for Vector Law Z scale-sign discipline and restraint caps.
 
 ---
 
@@ -198,9 +198,11 @@ Reports 9:16 UI safe-zone warnings (`ass`) and `mean_letter_visibility` (`behind
 
 ```sh
 python scripts/export_nle.py edl.json --cues listened.csv --music bed.wav --name "Edit v1" --fcpxml edit-v1.fcpxml --otio edit-v1.otio
+# When cue CSV frame rate differs from the timeline rate, pass --resample-cues to convert from exact cue seconds:
+python scripts/export_nle.py edl.json --cues cues-24fps.csv --resample-cues --fcpxml edit-v1.fcpxml --otio edit-v1.otio
 ```
 
-Generates FCPXML 1.10 (imports directly into DaVinci Resolve, Final Cut Pro and Premiere Pro) and vendor-neutral OpenTimelineIO `.otio` JSON with exact rational frame rates, trim ranges, punch-in transforms, markers and audio tracks.
+Generates FCPXML 1.10 and OpenTimelineIO (`Clip.2` / `media_references`, verified with official `opentimelineio 0.18.1`) with exact rational frame rates, trim ranges, punch-in transforms, markers and audio tracks. Refuses mismatched cue frame rates by default unless `--resample-cues` is supplied. Confirm actual import inside the target NLE before sign-off.
 
 ---
 

@@ -59,8 +59,8 @@ Anything structural (dropping scenes, rewriting story order, changing creative d
 
 ### Universal timeline interchange (`scripts/export_nle.py`)
 Export any EDL + `rhythm.py` cue markers + music bed directly to:
-- **FCPXML 1.10 (`.fcpxml`)**: Opens cleanly in **DaVinci Resolve, Final Cut Pro, and Adobe Premiere Pro** with exact rational frame rates, trim in/out, punch-in zoom transforms, named markers and audio lanes.
-- **OpenTimelineIO (`.otio`)**: Vendor-neutral JSON interchange for Resolve, Kdenlive, Premiere adapters and custom studio pipelines.
+- **FCPXML 1.10 (`.fcpxml`)**: Standards-compliant interchange targeting DaVinci Resolve, Final Cut Pro and Adobe Premiere Pro with exact rational frame rates, trim in/out, punch-in zoom transforms, named markers and audio lanes (confirm live import in the target NLE before sign-off).
+- **OpenTimelineIO (`.otio`)**: Official `Clip.2` / `media_references` JSON schema (round-trip verified with `opentimelineio 0.18.1`) for Resolve, Kdenlive, Premiere adapters and custom studio pipelines.
 - **CapCut / JianYing**: When handing off to CapCut/JianYing drafts (e.g. `pyJianYingDraft`), always open and verify the draft in the target app — schema fields shift across versions.
 
 ### Native DaVinci Resolve (Studio 20/21) rules & hard-won traps

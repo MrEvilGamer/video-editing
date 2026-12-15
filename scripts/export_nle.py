@@ -1,4 +1,4 @@
-"""Export EDL JSON + cue markers to universal FCPXML 1.10 (Resolve/FCP/Premiere) and OpenTimelineIO (.otio)."""
+"""Export EDL JSON + cue markers to FCPXML 1.10 (Resolve/FCP/Premiere) and OTIO 0.18+ (.otio)."""
 
 import argparse
 import csv
@@ -17,16 +17,35 @@ def rational_str(frames, fps):
     return f"{val.numerator}/{val.denominator}s"
 
 
-def load_markers(cues_path, fps):
+def load_markers(cues_path, timeline_fps, resample=False):
+    """Load manual cues, checking cue CSV frame rate against the timeline rate."""
     if not cues_path:
-        return []
+        return [], False
+    tl_fps = Fraction(timeline_fps)
     out = []
+    converted = False
     with Path(cues_path).open(encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
-            if row.get("kind") == "manual":
-                frame = int(row["frame"])
-                out.append({"label": row["label"], "frame": frame, "seconds": float(row["seconds"])})
-    return out
+            if row.get("kind") != "manual":
+                continue
+            sec = Fraction(str(row["seconds"]))
+            row_fps_str = row.get("fps")
+            if row_fps_str:
+                row_fps = Fraction(row_fps_str)
+                if row_fps != tl_fps:
+                    if not resample:
+                        raise ValueError(
+                            f"Cue CSV rate ({row_fps}) differs from timeline rate ({tl_fps}). "
+                            f"Regenerate cues at {tl_fps} or pass --resample-cues to convert from cue seconds."
+                        )
+                    frame = int(round(sec * tl_fps))
+                    converted = True
+                else:
+                    frame = int(row["frame"])
+            else:
+                frame = int(round(sec * tl_fps))
+            out.append({"label": row["label"], "frame": frame, "seconds": float(sec)})
+    return out, converted
 
 
 def write_fcpxml(edl_doc, markers, dest, project_name, music_path=None):
@@ -50,7 +69,6 @@ def write_fcpxml(edl_doc, markers, dest, project_name, music_path=None):
         colorSpace="1-1-1 (Rec. 709)",
     )
 
-    # Deduplicate source media assets
     asset_ids = {}
     next_id = 2
     for seg in segs:
@@ -122,7 +140,6 @@ def write_fcpxml(edl_doc, markers, dest, project_name, music_path=None):
         if float(seg.get("zoom", 1.0)) > 1.001:
             z = float(seg["zoom"])
             ET.SubElement(clip, "adjust-transform", scale=f"{z:.4f} {z:.4f}")
-        # Attach timeline markers that fall inside this clip
         for mk in markers:
             if cursor_f <= mk["frame"] < cursor_f + dur_f:
                 rel_f = seg["in_frame"] + (mk["frame"] - cursor_f)
@@ -156,9 +173,11 @@ def write_fcpxml(edl_doc, markers, dest, project_name, music_path=None):
 
 
 def write_otio(edl_doc, markers, dest, project_name, music_path=None):
-    """Write standard OpenTimelineIO (.otio) JSON using Python stdlib only."""
+    """Write official OpenTimelineIO 0.15+/0.18+ Clip.2 schema JSON using Python stdlib only."""
     fps = float(Fraction(edl_doc["fps"]))
     segs = edl_doc["segments"]
+    if not segs:
+        raise ValueError("EDL contains no segments")
 
     def rtime(frames):
         return {"OTIO_SCHEMA": "RationalTime.1", "rate": fps, "value": float(frames)}
@@ -170,20 +189,61 @@ def write_otio(edl_doc, markers, dest, project_name, music_path=None):
             "duration": rtime(dur_f),
         }
 
+    def external_ref(path_obj, avail_dur_f):
+        return {
+            "OTIO_SCHEMA": "ExternalReference.1",
+            "metadata": {},
+            "name": path_obj.name,
+            "available_range": trange(0, avail_dur_f),
+            "available_image_bounds": None,
+            "target_url": path_obj.as_uri(),
+        }
+
+    def make_clip(name, src_path_obj, in_f, dur_f, avail_dur_f, clip_markers, effects):
+        return {
+            "OTIO_SCHEMA": "Clip.2",
+            "metadata": {},
+            "name": name,
+            "source_range": trange(in_f, dur_f),
+            "effects": effects,
+            "markers": clip_markers,
+            "enabled": True,
+            "media_references": {
+                "DEFAULT_MEDIA": external_ref(src_path_obj, avail_dur_f),
+            },
+            "active_media_reference_key": "DEFAULT_MEDIA",
+        }
+
+    def make_track(name, kind, children):
+        return {
+            "OTIO_SCHEMA": "Track.1",
+            "metadata": {},
+            "name": name,
+            "source_range": None,
+            "effects": [],
+            "markers": [],
+            "enabled": True,
+            "children": children,
+            "kind": kind,
+        }
+
     v_children = []
+    a_children = []
     cursor_f = 0
     for seg in segs:
         dur_f = seg["out_frame"] - seg["in_frame"]
+        avail_f = max(seg["out_frame"], int(round(edl_doc.get("source_duration_s", seg["out"]) * fps)))
         clip_markers = []
         for mk in markers:
             if cursor_f <= mk["frame"] < cursor_f + dur_f:
                 clip_markers.append(
                     {
                         "OTIO_SCHEMA": "Marker.2",
+                        "metadata": {},
                         "name": mk["label"],
                         "color": "CYAN",
                         "marked_range": trange(seg["in_frame"] + (mk["frame"] - cursor_f), 1),
-                        "metadata": {},
+                        "comment": "",
                     }
                 )
         effects = []
@@ -191,68 +251,45 @@ def write_otio(edl_doc, markers, dest, project_name, music_path=None):
             effects.append(
                 {
                     "OTIO_SCHEMA": "Effect.1",
+                    "metadata": {"scale": float(seg["zoom"])},
                     "name": "PunchInZoom",
                     "effect_name": "Transform",
-                    "metadata": {"scale": float(seg["zoom"])},
                 }
             )
-        src = str(Path(seg["source"]).resolve())
-        v_children.append(
-            {
-                "OTIO_SCHEMA": "Clip.2",
-                "name": seg.get("id", "clip"),
-                "source_range": trange(seg["in_frame"], dur_f),
-                "media_reference": {
-                    "OTIO_SCHEMA": "ExternalReference.1",
-                    "target_url": Path(src).as_uri(),
-                },
-                "markers": clip_markers,
-                "effects": effects,
-                "metadata": {},
-            }
-        )
+        src_p = Path(seg["source"]).resolve()
+        v_children.append(make_clip(seg.get("id", "clip"), src_p, seg["in_frame"], dur_f, avail_f, clip_markers, effects))
+        a_children.append(make_clip(seg.get("id", "clip"), src_p, seg["in_frame"], dur_f, avail_f, [], []))
         cursor_f += dur_f
 
     tracks = [
-        {"OTIO_SCHEMA": "Track.1", "name": "V1", "kind": "Video", "children": v_children, "metadata": {}},
-        {"OTIO_SCHEMA": "Track.1", "name": "A1-Dialogue", "kind": "Audio", "children": v_children, "metadata": {}},
+        make_track("V1", "Video", v_children),
+        make_track("A1-Dialogue", "Audio", a_children),
     ]
     if music_path:
         mp = Path(music_path).resolve(strict=True)
         tracks.append(
-            {
-                "OTIO_SCHEMA": "Track.1",
-                "name": "A2-Music",
-                "kind": "Audio",
-                "children": [
-                    {
-                        "OTIO_SCHEMA": "Clip.2",
-                        "name": mp.name,
-                        "source_range": trange(0, cursor_f),
-                        "media_reference": {
-                            "OTIO_SCHEMA": "ExternalReference.1",
-                            "target_url": mp.as_uri(),
-                        },
-                        "markers": [],
-                        "effects": [],
-                        "metadata": {},
-                    }
-                ],
-                "metadata": {},
-            }
+            make_track(
+                "A2-Music",
+                "Audio",
+                [make_clip(mp.name, mp, 0, cursor_f, cursor_f, [], [])],
+            )
         )
 
     timeline = {
         "OTIO_SCHEMA": "Timeline.1",
+        "metadata": {"size": edl_doc["size"], "fps": edl_doc["fps"]},
         "name": project_name,
         "global_start_time": rtime(0),
         "tracks": {
             "OTIO_SCHEMA": "Stack.1",
-            "name": "tracks",
-            "children": tracks,
             "metadata": {},
+            "name": "tracks",
+            "source_range": None,
+            "effects": [],
+            "markers": [],
+            "enabled": True,
+            "children": tracks,
         },
-        "metadata": {"size": edl_doc["size"], "fps": edl_doc["fps"]},
     }
     out = Path(dest).resolve()
     if out.exists():
@@ -267,14 +304,24 @@ def main():
     p.add_argument("--fcpxml", type=Path, help="New .fcpxml (v1.10) output path")
     p.add_argument("--otio", type=Path, help="New .otio (OpenTimelineIO JSON) output path")
     p.add_argument("--cues", type=Path, help="Optional rhythm.py cues CSV for timeline markers")
+    p.add_argument(
+        "--resample-cues",
+        action="store_true",
+        help="Convert cue timestamps to timeline fps when cue CSV rate differs",
+    )
     p.add_argument("--music", type=Path, help="Optional music bed audio track")
     p.add_argument("--name", default="Edited Timeline")
     a = p.parse_args()
     if not a.fcpxml and not a.otio:
         raise ValueError("Specify --fcpxml and/or --otio output path")
     edl_doc = json.loads(a.edl.read_text(encoding="utf-8-sig"))
-    markers = load_markers(a.cues, edl_doc["fps"])
-    res = {"project": a.name, "segments": len(edl_doc["segments"]), "markers": len(markers)}
+    markers, converted = load_markers(a.cues, edl_doc["fps"], resample=a.resample_cues)
+    res = {
+        "project": a.name,
+        "segments": len(edl_doc["segments"]),
+        "markers": len(markers),
+        "cues_resampled": converted,
+    }
     if a.fcpxml:
         res["fcpxml"] = write_fcpxml(edl_doc, markers, a.fcpxml, a.name, a.music)
     if a.otio:
