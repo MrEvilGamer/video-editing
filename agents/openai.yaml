@@ -1,4 +1,4 @@
 interface:
   display_name: "Video Editing"
-  short_description: "Story, sound, seamless cuts, stabilization and VFX"
-  default_prompt: "Use $video-editing to make a story-led cut from my footage, time the changes to the sound, and verify the final edit."
+  short_description: "Cinema-grade cuts, style cloning, VFX portals, speed ramps, color halation, procedural SFX, smart reframe, 4-layer QA & NLE handoff"
+  default_prompt: "Use $video-editing to plan, cut, style-match, composite VFX, sound-design, grade, verify with 4-layer QA, and finish a story-led edit from my footage."

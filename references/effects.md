@@ -1,43 +1,80 @@
-# Surprising events that belong to the shot
+# Practical VFX, planar tracking & illusions that belong to the shot
 
 ## Design a moment
 
-Find a real object, an existing force and a specific sound. Write three candidates that differ in mechanism. Examples include stopping a moving part, reversing a process, changing a surface, moving between scales or returning a detail from the opening. Choose the one that says something about this subject, reads at speed and has credible evidence to build from. Save some normal footage around it. A familiar effect is useful if the new reason is clear. Avoid a succession of room-filling shots.
+Find a real object, an existing force and a specific sound. Write three candidates that differ in mechanism: stopping a moving part, reversing a process, changing a surface, diving through a frame-in-frame portal, putting giant display type behind a moving subject, changing scale or returning to an opening motif under changed circumstances. Choose the one that says something about **this subject**, reads at full speed and has credible evidence to build from. Save normal footage around it. Never stack gimmicks back to back — one earned signature trick beats ten disconnected tricks.
 
-Continuity first. Check the sharpness of the empty frame. Use a genuine moving take for the background when available. Track the intended surface, keep near objects separate from distant ones and bring the real foreground back over the result. In motion, verify scale, apparent camera height, contact, shadows, reflected light, shutter softness, grain and object persistence. Compare the frame before each change, the first full frame, the next few frames and the exit. Remove any element that fails at normal size. Describe simulated features honestly.
+Continuity first. Check the sharpness of the empty frame. Use a genuine moving take for the background when available. Track the intended surface (`similarity` for small parallel moves, `homography` for tilted planes and perspective), keep near objects separate from distant ones and bring the real foreground back over the result via holdout mattes. In motion, verify scale, apparent camera height, contact, shadows, reflected light, shutter softness, grain and object persistence. Compare the frame before each change, the first full frame, the next few frames and the exit. Remove any element that fails at normal size. Describe simulated or AI-assisted features honestly.
 
-## Recipes from two property films
+---
 
-### Count-in using the actual place
+## High-impact VFX toolkit recipes
 
-The original favorite used four real metal address digits over 1.6 seconds. The number of digits and cadence belong to that film. Isolate actual hardware including bevels. Rebuild the surface under it from an adjacent clean frame. Anchor each landing and shorten its shadow at contact. Match the final image to the source. Carry the shape or color into the next shot. Verify every name and number.
+### 1. 8-DOF Planar Homography & live screen / wall replacement (`scripts/stage.py`)
 
-For environmental type, choose negative space with sufficient contrast, measure a surface plane, project text with the lens, add restrained depth and shadow in the direction of the light, then hold foreground leaves and architecture over it. Inspect kerning and legibility at phone size. Keep a readable hold. If a busy scene cannot support a sign, change the shot or use a simple editorial title.
+When projecting graphics, environmental signage or live video onto a tilted wall, monitor, TV, billboard, mirror or phone screen on a moving camera:
+- Set `"mode": "homography"` in `props.json` and define `"track"` on a rich textured border/plane coplanar with the surface (never track inside a blank glossy screen).
+- Use `"quad": [[tl_x,tl_y],[tr_x,tr_y],[br_x,br_y],[bl_x,bl_y]]` with either `"plate"` (RGBA PNG for environmental text/signage) or `"video"` (moving clip for live screen replacement!).
+- Match real optics: use `"blend": "screen"` (or low-opacity glass reflection), slightly soften edges (`"feather": 1.0–1.5`), match black levels to the real room shadows, and supply `"holdout"` mattes whenever a hand, person or foreground object passes in front of the screen.
 
-### Stop time for one object
+### 2. Frame-in-Frame Zoom-Through Portal (`scripts/fx.py portal`)
 
-In the favored fan shot the camera kept floating as the rotor nearly stopped. Track the hub and the projected blade ellipse independently of camera motion. Preserve the original motor, lamp, stem and foreground door. If the blades move in the source, retime just the blade pass with continuous angular phase. If they are static, use measured blade geometry and real blade texture with perspective, occlusion, shadows and shutter samples. Never spin the entire ceiling as a flat disc. Ease velocity down, hold on the musical gap, then bring it back. Keep room tone alive and shape the fan sound to its speed. Check for doubled tips, inverted rotation and impossible highlights.
+A mirror, poster, TV, picture frame, laptop or window can open straight into the next world:
+- Choose an incoming shot that visually rhymes with the frame's subject and matches horizon/travel direction.
+- Measure the four interior corners (`TL;TR;BR;BL`) on a clean reference frame.
+- Run `fx.py portal clipA.mp4 clipB.mp4 out.mp4 --quad "..." --zoom-start F --zoom-frames 18 --reflection 0.08`:
+  - Tracks the frame's surrounding wall via homography so live moving clip B sits locked inside the frame early enough to register.
+  - Preserves subtle glass reflection (`--reflection`) during approach so it reads as physical glass, not a pasted sticker.
+  - Accelerates into the portal on `power3.in` perspective warp with radial motion blur, crossing seamlessly into full-res clip B at the exact synchronized frame cursor with a matched Z-push `expo.out` settle.
+- Disclose as an editorial transition if it implies a real physical view (e.g. out a window) that does not exist.
 
-### Clear and reset a table
+### 3. Text-Behind-Subject & Rotoscoping (`scripts/captions.py behind`)
 
-The favorite take cleared and reset in 2.4 seconds. Show the complete setting, remove things in a deliberate order, hold the empty surface, then answer with their return. A later film used two groups of six vocal notes. The glassware left first, then four place settings and the runner. The response reversed the process. Mark each actual note. Preserve the surrounding room and moving camera.
+Placing giant bold display typography, glows or orbiting cards **behind** a moving speaker or vehicle creates instant depth:
+- **Best matte quality:** Generate crisp per-frame grayscale holdout mattes (`mattes/000000.png`, white = foreground subject, black = background) using local neural matting (**SAM2**, **Robust Video Matting / RVM**, **BiRefNet / rembg**) or Resolve Magic Mask / Fusion roto, then pass `--holdout "mattes/{frame}.png"`.
+- **Fast local key fallback:** For green/blue backdrops or dark-background subjects, use `--matte green|blue|luma-fg`.
+- **Readability law:** Keep **≥ 70% of each letterform unobstructed** (`captions.py behind` automatically reports `mean_letter_visibility` and warns below 0.65). Never park text directly across eyes when in front; when behind, anchor high behind the shoulders/head (`--y 0.30..0.38`) and obey the Drop/Rail/Embed rule (≤ 1 behind-subject apex per beat).
 
-Capture or reconstruct clean, incremental states from matching light and lens. Restore the grain and seams of stone or wood. Project horizontal linen on the tabletop. Glass bowls, feet and stems need their own depth. Keep foreground chair backs above the layer. Bring contact shadow, caustic and reflection with each item. For a kitchen, try boards, utensils, kettle, a grounded herb pot, linen, two cups then a spoon. Watch for copied wall outlets, doubled cloth edges and a missing mug handle opening. Test transparent areas on the actual moving backdrop. Match the direction of a cast shadow to the window.
+### 4. Stop time for one object while the camera keeps moving (`scripts/retime.py` + `scripts/sound_fx.py rotor`)
 
-Food was an idea, and a synthetic meal later broke the illusion. Use a credible matched photographic serving with the front rim in front of it, or stay with the real tableware. Omit fake flames, glowing candles and cartoon props. A fireplace can remain unlit. Check leaf edges at full size, inherited background between stems, soil at the pot rim and the shadow under the pot.
+In a moving shot of a spinning ceiling fan, wheel, turntable or flowing detail, float the camera continuously while the isolated object brakes, holds on a musical gap, and restarts:
+- Track the hub and projected ellipse independently of camera motion. Preserve the real motor, stem, ceiling and foreground occluders.
+- Compute the smooth C¹ brake → hold → restart source curve and unwrapped angular phase with `scripts/retime.py`. Never spin an entire ceiling or wheel background as a flat disc.
+- Use `open_frame` and `close_frame` to gather real shutter-blur samples (avoid adding blur twice).
+- **Lock the sound to the physics:** Feed the exact same `rotor.csv` into `scripts/sound_fx.py rotor` (either synthesizing aerodynamic hum or pitch-bending the real recording) so the object's pitch and air rush slow and accelerate in exact sync while room tone stays alive.
+- Inspect every frame for doubled tips, inverted rotation and impossible specular highlights.
 
-### Change a material through a continuous move
+### 5. Beat-cued prop reveals: count-ins, clearing a table & material swaps (`scripts/stage.py`)
 
-Track headboard, folds, weave, pillows, hands and foreground separately. Change chroma or material response while preserving the original shading. An approved passage used five textile looks in one second, then restored neutral. A separate edit paired each color with different wall art. Keep a recognizable constant. For a fitted room, show a clear empty view first and arrive in distinct steps. A lamp should affect its surroundings. A computer belongs on the desk with a believable reflection. Real doorway edges must cover virtual objects as the camera passes. Reject stationary gaps between state changes.
+- **Count-in using the actual place:** Isolate real architectural hardware (address digits, signs, tiles) with bevels, reconstruct the clean surface underneath from an adjacent frame, anchor each landing to a confirmed manual cue in `rhythm.py`, shorten cast shadows at contact, and carry the shape/color into the next shot.
+- **Clear and reset a surface:** Show the complete setting, remove items in deliberate order on heard vocal/musical notes, hold the empty surface, then answer with their return. Capture or reconstruct clean incremental states in matching lens/light. Restore table grain/seams; give glass stems their own depth; keep foreground chair backs above the composite via `"holdout"`; match cast shadow direction to the window. Reject synthetic food, fake flames or cartoon props that break photographic trust.
+- **Change material through a continuous move:** Track folds, weave and occluders separately; shift chroma/material response while preserving original shading (e.g. cycling textile palettes on beat accents before settling back to neutral). Real doorway edges must occlude virtual layers as the camera passes.
 
-### Use a frame inside the frame
+### 6. Beat-reactive optical hits (`scripts/fx.py beat`)
 
-A mirror, poster, TV or painting can establish what comes next. Choose a subject that rhymes with the following shot. Track all four interior corners on each frame. Put moving footage inside the frame early enough to register. Sample the incoming scene directly at its original resolution as the camera crosses the boundary. Maintain aspect, horizon, velocity and time across the exit. Include exposure and shutter blur through the fastest frames. Let the chorus arrive with a clean view. Mark the transition as an effect when it could imply a view the property does not have.
+When a music montage, trailer or hype edit calls for kinetic impact on bass drops or snare hits:
+- Feed confirmed manual cues from `rhythm.py` into `fx.py beat`:
+  - `--mode slam`: damped-spring shake + zoom punch + brief chromatic split (strictly capped at **≤ 3 slams** per video by `--max-slams` so big moments stay big).
+  - `--mode pulse`: restrained radial zoom breath for chorus accents.
+  - `--mode flash` / `rgb`: photographic exposure flash or short R/B channel burst.
+- Pair every visual hit with a pre-aligned audio hit (`−2..−3` frames early in `sound_fx.py mix`).
 
-### End with a return
+### 7. Return under changed circumstances (Day-to-Night & motif reprise)
 
-Revisit the opening motif under changed circumstances. For day into night, align a matched view of the same location. Separate the roofline, porch, garage, trees and ground by depth. Darken sunlight and sky convincingly, preserve architectural detail and turn on existing fixtures in a meaningful order. Align reflected light and pavement spill with the source of light. Avoid vertical lighting seams and warped rooflines. Use a simulated-night disclosure. Never invent permanent features.
+Revisit the opening shot or framing under transformed light or meaning. For day-into-night, align a matched perspective of the same view, separate sky, roofline, foliage, walls and ground by depth, cool and darken ambient light (`grade.py --look day-for-night` as a starting base), preserve architectural detail, and illuminate practical fixtures in a meaningful beat order with realistic pavement/window spill. Always disclose simulated night transformations honestly.
 
-## Transfer the idea
+---
 
-In an interview the pause might be a breath with the room still moving. In sport the footsteps can continue over a cut to the crowd. In a tutorial the repeated action can be a set of controls changing to reveal the result. Borrow the underlying timing and cause, then choose a fresh visual for the new story.
+## Selective AI augmentation (anti-slop discipline)
+
+Use generative / neural vision models **surgically to assist real footage**, never to replace photographic truth with hallucinated slop:
+
+| High-leverage surgical use | Why it works | Guardrail |
+| --- | --- | --- |
+| **Neural rotoscoping & matting** (SAM2, RVM, BiRefNet) | Generates pixel-accurate `holdout` mattes for `stage.py` & `captions.py behind` | Inspect hair/glasses/fast hands at 100%; erode/feather 1 px to kill halo |
+| **Depth estimation** (Depth Anything V2) | Creates 2.5D parallax on still photos, depth-of-field rack focus & atmospheric fog | Limit parallax displacement so occluded edges don't tear |
+| **Clean-plate object removal / inpainting** | Removes tripod, boom mic or table props cleanly before `stage.py` reveals | Verify static surface grain matches surrounding frames; reject smudged textures |
+| **Audio stem separation** (Demucs) | Splits vocals, drums, bass & music for surgical beat sync or clean music cuts | Check for watery phase artifacts; prefer original stems whenever available |
+| **Selective B-roll / abstract insert** (Veo, Kling, Omni) | Fills a short conceptual metaphor that cannot be filmed | Match lens focal feel, grain, contrast & color grade (`grade.py`) to real shots; disclose simulated visuals |
+
+**Never** replace a real speaker's room/face with synthetic AI rooms, invent legible text/signs by guessing, or ship uninspected neural artifacts.

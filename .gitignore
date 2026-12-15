@@ -20,6 +20,9 @@ __pycache__/
 *.mxf
 *.drp
 *.fcpxml
+*.otio
+*.ass
+*.cube
 *.zip
 *.jsonl
 *.log

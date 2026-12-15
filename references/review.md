@@ -1,27 +1,84 @@
-# Review, memory and delivery
+# 4-layer QA, private memory & NLE handoff
 
-## Private learning
+## 1. Private learning (`scripts/ledger.py`)
 
-Read the latest relevant user feedback before selecting takes. Check the private ledger in the [tool recipes](tools.md) and the user's chosen library when available. On the original workstation the Video Editing folder on the C drive contains Editing log.md, the original benchmark and shot-specific references. If there is no history, work from the brief and create the ledger when there is a meaningful lesson.
+Read relevant history before cutting (`python scripts/ledger.py show`). Keep private logs (`~/.codex/video-editing/history.jsonl` or `VIDEO_EDITING_LOG`) and client footage strictly **outside** the reusable skill repo.
 
-Record a dated entry for new feedback or a reviewed candidate. Include the version, time, explicit user reaction, technique that explains it, a measurable result or limitation and the next test. Distinguish a user statement from an editor's interpretation. A compliment about one shot does not approve a whole version. Keep old entries, note superseded guidance and only promote a film when the user explicitly approves it. Avoid storing secrets and unnecessary personal details. Keep logs and media outside the shared package.
+- Record dated entries for meaningful lessons, explicit user reactions or reviewed drafts (`test`, `feedback`, `candidate`).
+- Distinguish a user's literal statement from an editor's interpretation. Complimenting one shot does not approve the whole film.
+- Promote a cut with `--kind approved --confirmed` **only** after explicit full-version approval. A user's latest direction always overrides older entries.
+- Before each new cut, name **one strength to protect** and **one weakness to improve**. Record regressions honestly rather than overwriting benchmarks.
 
-Before the next cut, name one strength to protect and one weakness to improve. If the last approved version used a moving shot, compare motion at equal size and speed. Verify improvement with the scene itself. Measurements can reveal repeated frames, clipping, jitter or drift but cannot prove emotional impact. Record a regression without calling the new draft the benchmark. A user's latest directions take priority over older notes.
+---
 
-## Review passes
+## 2. The 4-Layer QA Ladder (`scripts/check_cut.py`)
 
-1. Play the entire cut as an audience member. Can you say what changed and why? Mark the first moment of confusion, a repeated idea or a weak finish. Review opening and final picture together.
-2. Listen without looking, then watch without sound. Check story logic, ambience, dialogue integrity, lyric splices and rhythmic accents. Compare a phone speaker, mono and headphones when available. Report any untested mode.
-3. Inspect every cut at normal speed, then step through risky frames before and after it. Check eyeline, exposure, horizon, screen direction, velocity, shutter, contact, occlusion and text. Track a moving background detail between prop arrivals. Hold the camera only for a reason.
-4. Verify spellings, addresses against supplied facts, crop and safe areas at intended display sizes. Preserve factual content, attribution and disclosures. Use accurate dialogue captions, sensible phrase breaks and review timing against speech when subtitles are requested.
-5. Export from full-resolution sources. Verify dimensions, cadence, range, transfer, primaries, duration, audio streams, peak, stereo and final-frame decode. Inspect compression around dark gradients and fast texture. Compare the exported audio against the intended mix and check lip sync on picture. Reopen the exported file, not just its preview. Recheck after a correction.
-6. Preserve a reviewable master, clean picture with disclosures, named stems and project or interchange as the brief requires. Do not bundle client media into the reusable skill. Keep versioned outputs. Tell the user what is editable, what is simulated, what was measured and where judgement remains.
+Roughly half of real editing flaws are audible (clipped words, breathy dead air, butt-splice clicks, quiet mixes, missing hits) rather than visible on stills. Spend verification cheap → targeted on the **actual encoded file** — render logs lie:
 
-## Resolve handoff
+```text
+L1  Technical & Signal  check_cut.py <export.mp4> --deep --audio --peak -1 --lufs -14
+                        → Full decode, CFR grid, Rec.709 color tags, LUFS & dBTP,
+                          blackdetect, freezedetect, 1-frame flash spikes,
+                          RMS-envelope dead-air lulls (-28..-38 dB), butt-splice clicks
+L2  Seam & Intent       seams.py <export.mp4> --cuts ... + rhythm.py sync + EDL check
+                        → 4+4 seam strips (velocity vectors, angle delta, luma step),
+                          audio/video clock offset, transcript cut boundaries (no clipped
+                          plosive/syllable, no repeated false-start phrases, safe zones)
+L3  Audience Watch      Play at 1× normal speed (and 0.25× on suspicious motion), then
+                        muted pass + eyes-closed audio pass. Optional independent fresh-
+                        context multimodal review with deliberate brief choices stated
+L4  Inspection Packet   check_cut.py <export.mp4> --inspect START:END --out packet-dir
+                        → High-res frame contact sheet + waveform PNG + window dB stats
+                          before editing any suspect moment blindly
+```
 
-Use the requested editor. For a native workflow, organize source bins, keep clips linked to the originals, label dialogue, ambience, music and effects, retain grade nodes and editable titles or Fusion comps where useful. Save a version before changes. A conform built from rendered clips has different limits. Be precise about them.
+### Severity verdict & auto-fix loop
+- **CRITICAL (`FAIL`):** Corrupt/unreadable stream, missing expected audio, hard 0 dBFS clipping, frame count/cadence mismatch, >1 s duration mismatch. Never ship.
+- **HIGH (`FAIL`):** Confirmed clipped spoken word, accidental duplicate take, unexpected black or frozen frames (static full-frame takeovers trigger `freezedetect` — give them slow `1→1.05` drift), 1-frame flash glitch at a seam.
+- **MEDIUM (`PASS_WITH_WARNINGS`):** Breathy RMS dead-air lull, butt-splice click, loudness >2.5 LU off target, incomplete color tags, safe-zone intrusion.
+- **LOW:** Informational notes or deliberate stylistic holds. Never "fix" intentional stillness.
 
-- Set the timeline rate before assembly. On XML import confirm start timecode, actual frame count, project settings, source paths, track counts and footage orientation. Test the first, middle and last edit plus a transition and a title. Inspect for offline media and shifted in points. Compare imported markers with the cue list.
-- A title lane sourced from a mixed movie can silently import its audio even with video-only XML flags. Check waveforms and solo tracks. If those clips repeat the intended stems, mute only the redundant lane, verify meters and playback through a title and save. Never assume the extra audio is on a particular track number.
-- For a viewing request, open the actual project, show the Edit page, fit the timeline and leave the playhead at the requested point or beginning. Verify the viewer and save. Distinguish an XML structure check from a successful import. Tell the user if effects are baked or if playback was not tested.
-- If the handoff will move, keep media together, relink in a fresh location if feasible and document any dependencies. Keep the working project. Do not claim a new edit just because an export was reimported.
+**Auto-fix whitelist (apply cleanly without stopping the user, max 3 fix → re-render → re-check rounds):**
+- Nudge a cut point `≤ 500 ms` to clean a seam or clipped consonant
+- Retime a caption to its true spoken window or nudge out of a 9:16 UI safe zone
+- Add `15–30 ms` edge audio fades to eliminate a butt-splice click
+- Adjust stem gain `≤ 3 dB` or re-run two-pass `loudnorm` to land on LUFS target
+- Remove an unmistakable exact duplicate segment
+
+Anything structural (dropping scenes, rewriting story order, changing creative direction) goes to the user with a concise report and Layer-4 inspection evidence.
+
+### Final human-eye checklist
+- Confirm spellings, proper nouns, addresses, credits and disclosures at **1:1 resolution** (300 px contact tiles hide glyph errors).
+- Verify 9:16 safe zones (top 220 px, bottom 450 px, right UI column below y=1155 at 1080×1920) and zero face coverage by cards/captions.
+- Check dark gradients and fast motion for H.264 banding or blocking.
+- Report clearly: delivered file path(s), material choices, editable vs baked effects, simulated/AI-assisted shots, measured loudness/QA verdict, and any unverified checks (e.g. mono/phone speaker).
+
+---
+
+## 3. Universal NLE handoff & DaVinci Resolve 20/21 scripting traps
+
+### Universal timeline interchange (`scripts/export_nle.py`)
+Export any EDL + `rhythm.py` cue markers + music bed directly to:
+- **FCPXML 1.10 (`.fcpxml`)**: Opens cleanly in **DaVinci Resolve, Final Cut Pro, and Adobe Premiere Pro** with exact rational frame rates, trim in/out, punch-in zoom transforms, named markers and audio lanes.
+- **OpenTimelineIO (`.otio`)**: Vendor-neutral JSON interchange for Resolve, Kdenlive, Premiere adapters and custom studio pipelines.
+- **CapCut / JianYing**: When handing off to CapCut/JianYing drafts (e.g. `pyJianYingDraft`), always open and verify the draft in the target app — schema fields shift across versions.
+
+### Native DaVinci Resolve (Studio 20/21) rules & hard-won traps
+1. **Only add; never mutate creator originals.** Duplicate a template timeline (`DuplicateTimeline(name)`) to preserve track Fairlight FX chains, empty the copy, and version every new timeline (`Name v2`). Never overwrite timelines, switch/close projects or modify source media. Save before and after every change.
+2. **Verify every API write by reading it back.** Multiple Resolve scripting setters return `True` while silently doing nothing.
+3. **Grade application trap (Resolve 21):** `Timeline.ApplyGradeFromDRX` fails in Resolve 21 — apply per clip via `item.GetNodeGraph().ApplyGradeFromDRX(path, 0)`, retry once on failure, and verify node counts. Never apply a log grade to non-log media (verify profile from camera metadata).
+4. **Frame-rate & timecode traps:**
+   - Set timeline frame rate *before* assembly (`useCustomSettings=1`, `timelineFrameRate`, `timelinePlaybackFrameRate`). For custom frames (e.g. 4:3 or 9:16), set input scaling to **`scaleToCrop`** rather than default `scaleToFit` (which letterboxes).
+   - `AppendToTimeline`: `endFrame` is **exclusive**, and audio-only clips count frames at the *clip's own rate* (WAV often defaults to 23.976), not the timeline rate. At 23.976 fps, timecode counts **24** integer frames/sec (`seconds = ((h*3600+m*60+s)*24 + f) / 23.976`).
+5. **External headless render traps:**
+   - Start rendering with `StartRendering([job], False)` (`isInteractiveMode=False`) — other forms leave jobs stuck in "Ready".
+   - Render into a folder path **without spaces**.
+   - Poll `GetRenderJobStatus(job)` until `"Complete"`, not `IsRenderingInProgress()`.
+   - `AddRenderJob` switches to the Deliver page; `SetTrackEnable` silently fails off the Edit page — always call `OpenPage("edit")` first, and **restore** the user's Deliver settings afterward.
+6. **Silent audio track traps:**
+   - A template track with **AI Music Remixer** or certain track FX enabled can silently mute newly appended music while the same WAV plays fine on a clean track. Verify rendered audio with cross-correlation (`rhythm.py sync`) against source when diagnosing silence.
+   - An XML title lane sourced from a muxed movie can silently import duplicate audio even with video-only XML flags. Solo tracks and check meters; mute only the redundant lane.
+7. **Subtitle & media-cache traps:**
+   - `AppendToTimeline` with `.srt` ignores `recordFrame` and can crash Resolve 21.1 — use **File > Import > Subtitle** with the first cue starting at `00:00:00,000` (or verify offset against playhead).
+   - Re-rendering an overlay to the **same filename** can serve stale cached frames in Resolve — always bump version filenames (`overlay-v2.mov`) and replace the clip on the first free unlocked track from V2 upward.
+8. **Distinguish XML validation from live import:** Never claim an NLE handoff succeeded from XML generation alone — confirm actual import, offline-media status, first/middle/last cuts, markers, audio meters and viewer playback.

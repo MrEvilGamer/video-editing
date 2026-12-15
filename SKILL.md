@@ -1,33 +1,52 @@
 ---
 name: video-editing
-description: Plan, cut, revise and finish story-led video from footage, dialogue and music. Use for film, property tours, reels, ads, interviews, documentary, event, tutorial and performance edits, including seamless transitions, camera stabilization, audio and beat sync, color, upscaling, tracked VFX and DaVinci Resolve handoff. Also use to review a cut or capture editing feedback. Skip unrelated software advice and simple file conversions.
+description: Plan, cut, style-clone, color grade, sound-design, composite VFX, generate hybrid motion graphics, QA and finish story-led video from real footage, dialogue and music. Use for film, commercials, reels, TikToks/Shorts, property tours, vlogs, interviews, podcasts, documentaries, tutorials and performance edits — including velocity-matched Cut-the-Curve transitions, speed ramps with optical shutter blur, 8-DOF homography & zoom-through portal VFX, text-behind-subject, forensic reference style cloning, procedural sound design & auto-ducking mix, 3D LUTs + optical film halation, smart auto-reframe, 4-layer QA and DaVinci Resolve / FCPXML / OTIO handoff. Skip unrelated software advice and trivial single-command file format conversions.
 ---
 
-# Video editing
+# Video Editing
 
-Follow the current brief. If asked for an edit, make and verify the edit. If asked for critique, planning or a skill, stay at that scope. Preserve originals and approved versions. Use a fresh version for each revision. For an explicitly named editor, work in it when available and verify the actual project.
+Follow the current brief. If asked for an edit, make and verify the edit. If asked for critique, a style breakdown, planning or a skill update, stay at that scope. Preserve originals and approved versions; write every revision to a fresh versioned file. For an explicitly named editor (DaVinci Resolve, Premiere, Final Cut, CapCut, Remotion, HyperFrames), work in it when available and verify the actual project and encoded export.
 
-## Start with the audience
+## Pick the lane first
 
-1. From this skill directory run `python scripts/ledger.py show` for the private [project history](references/review.md) when available. Filter by project if needed. Compare with the closest **user-approved** film. A more recent draft can be a useful negative example. Keep project facts, personal preferences and experiments separate.
-2. Watch the selected takes through their tails. Listen to the actual recording, including silence, breaths, pickups and the ending. Identify sync sound, clean handles, reversals, bad focus, alternate angles and material that can motivate a transition. Probe original frame times, orientation, audio rate and color tags. Keep local media local unless sharing is requested.
-3. Write one sentence in working notes about who or what changes, why it matters and what final image will prove it. Pick a visual or sonic detail unique to this footage. Decide what to withhold until the payoff. If it is a tutorial, the change might be the viewer understanding one operation.
-4. Build a short sequence without decorative effects. Every cut should answer a question, show new evidence, move the eye, convey a reaction or make time pass. Test the story muted and the argument with eyes closed. Preserve a longer hold wherever feeling, comprehension or a face needs it.
+Every request enters through one primary lane (combine lanes cleanly when a project spans multiple):
 
-## Build from the strongest take
+| Lane | When to use | Primary playbooks & tools |
+| --- | --- | --- |
+| **Story / Film / Ad / Tour / Doc** | Real footage, narrative arc, emotional or visual proof | [story](references/story.md), [camera](references/camera.md), [sound](references/sound.md), `motion.py`, `seams.py`, `grade.py` |
+| **Reference Style Clone** | "Edit mine like this reel / commercial / creator" | [style-clone](references/style-clone.md), `analyze_ref.py` → Style Blueprint → build lane |
+| **Talking-Head / Vlog / Reel / Podcast** | Transcript cuts, dead-air removal, punch-ins, safe captions | [story](references/story.md), [motion](references/motion.md), `cut_plan.py`, `reframe.py`, `captions.py` |
+| **Beat-Synced / VFX / Speed-Ramp / Portal** | Practical illusions, speed ramps, portals, text-behind-subject, beat hits | [effects](references/effects.md), [motion](references/motion.md), `rhythm.py`, `stage.py`, `fx.py`, `retime.py`, `captions.py` |
+| **Hybrid Motion Graphics & 3D** | Kinetic titles, UI inserts, animated data, 3D/shaders over footage | [motion](references/motion.md) (Remotion / HyperFrames / Three.js / Manim / Blender alpha overlays) |
+| **NLE Native Handoff** | Editable timeline in Resolve, Premiere, FCP or CapCut | [review](references/review.md), `export_nle.py` (FCPXML 1.10 + OTIO + Resolve 20/21 scripting) |
+| **4-Layer QA & Critique** | Audit any rendered video for visual, audio, seam and pacing flaws | [review](references/review.md), `check_cut.py --deep --inspect`, `seams.py`, `rhythm.py sync` |
 
-- Use [story and cutting](references/story.md) for the assembly, cut repairs, example shot decisions and varied pacing. Tighten the take before stabilizing. Check in motion on both sides of every seam.
-- Use [sound and timing](references/sound.md) for dialogue sync, drift, beat and syllable maps, music surgery, foley and mix. Choose the accent by ear. A tempo estimate cannot identify words. Keep dialogue, music and design separate.
-- Use [camera and image](references/camera.md) for shake, retiming, color, texture, sharpening and enlargement. Solve vibration separately from the intended camera move. Compare before and after at full size and in motion. Protect natural detail and honest faces.
-- For an unexpected physical event, use [practical effects](references/effects.md). Find a setup, a surprising exception to it and a consequence. Keep the real camera moving through changes. Anchor every added object to a measured surface with contact, light and occlusion. Vary the mechanism across scenes. Skip the trick if it costs trust.
-- Once the effect works, remove one embellishment and audition both versions with matched sound levels. Retain the stronger reading, including the simpler one. A new edit should preserve the last success and improve a specific weakness.
+## 1. Start with the audience
 
-## Finish and remember
+1. From this skill directory run `python scripts/ledger.py show` for private [project history](references/review.md) when available. Compare against the closest **user-approved** cut. Keep project facts, personal taste and experiments separate — never turn a past client's genre, song, look or runtime into a universal default.
+2. Watch selected takes through their tails and listen to the actual recording (silence, breaths, pickups, endings). Probe native cadence, frame timestamps, orientation, audio clock and color tags before cutting. Keep local media local unless sharing is requested.
+3. If cloning a reference video, run `scripts/analyze_ref.py` first and extract a countable **Style Blueprint** per [style-clone](references/style-clone.md) before touching a single cut.
+4. Write one sentence in working notes: **who or what changes, why it matters, and what final image proves it**. Pick one visual or sonic detail unique to this footage and decide what to withhold until the payoff.
+5. Build a tight sequence **without decorative effects first**. Every cut must answer a question, reveal evidence, carry the eye, land a reaction or compress time. Test the story muted and the argument with eyes closed. Protect longer holds wherever emotion, comprehension or a face needs room.
 
-Read [review and handoff](references/review.md) for the export, Resolve round trip and feedback. Inspect the **encoded file** at normal speed and step through the risky frames. Compare with the approved reference at the same display size and loudness. Fix regressions and retest. Report the delivered file, material choices, simulations, baked effects and any unverified checks. Preserve the project and assets needed for revisions.
+## 2. Build from the strongest take
 
-When there is new feedback or a verified lesson, save a concise entry with `python scripts/ledger.py add` as shown in the [tool recipes](references/tools.md). Keep project details outside the skill. Update a benchmark only with the user's approval. Never turn the last client's genre, house, song, visual trick or runtime into a universal template.
+- **Story, pacing & transcript cuts:** Use [story and cutting](references/story.md) for paper cuts, seam repairs, varied pacing, talking-head pause budgets (`vlog` vs `tutorial` vs `reel`), alternating jump-cut punch-ins (`100% / 107.5%`) and hook variations. Tighten the take before stabilizing. Inspect both sides of every seam in motion.
+- **Motion grammar, transitions & code graphics:** Use [motion doctrine](references/motion.md) for the **Vector Law** (match axis, direction, Z scale-sign and peak velocity across cuts), the Film's Current, Cut-the-Curve velocity-matched transitions, optical shutter-blurred speed ramps, stillness-before-climax (`0.3–0.75s`), the **Drop / Rail / Embed** caption model, platform safe zones and hybrid Remotion / HyperFrames / 3D overlays.
+- **Sound design & timing:** Use [sound and timing](references/sound.md) for sync/clock-drift math, listened beat & syllable maps, **pre-hit SFX timing (`−2..−3` frames)**, procedural SFX synthesis (`whoosh`, `riser`, `subdrop`, `impact`, speed-mapped `rotor`), voice-first sidechain auto-ducking and **two-pass EBU R128 loudness mastering** (`−14 LUFS / −1 dBTP` web default).
+- **Camera, color & reframing:** Use [camera and image](references/camera.md) for stabilization (separate jitter from intentional camera moves), 3D `.cube` LUTs, **true optical film halation**, bloom, luma-weighted grain, split-screen A/B color proofs, subject-tracked smart reframing (`crop` vs `blur-pad`) and detail-honest resizing.
+- **Practical VFX & crazy illusions:** Use [practical effects](references/effects.md) for 8-DOF homography screen/wall inserts, **frame-in-frame zoom-through portals**, isolated single-object time-stops, beat-cued prop reveals with foreground holdout mattes, **text-behind-subject** rotoscoping, beat-reactive optical hits (capped so impact stays rare) and disciplined selective AI augmentation.
+- **Restraint test:** Once an effect works, remove one embellishment and audition both versions at matched loudness. Keep the stronger reading — even when it is the simpler one.
+
+## 3. Verify, finish and remember
+
+Read [review and handoff](references/review.md) for the **4-Layer QA Ladder**, auto-fix whitelist (max 3 rounds), Resolve 20/21 scripting traps and FCPXML/OTIO delivery:
+
+1. Run `python scripts/check_cut.py <export.mp4> --deep` — verify decode integrity, CFR grid, Rec.709 tags, LUFS/dBTP, black/frozen/flash frames, RMS dead-air lulls and butt-splice clicks.
+2. Inspect risky seams (`seams.py`) and build Layer-4 inspection packets (`check_cut.py --inspect START:END`) before editing blindly. Never trust logs or downscaled thumbnails alone — inspect the **actual encoded file** at 1:1 and normal speed.
+3. Deliver clean versioned outputs, editable project/interchange files (`export_nle.py`) and honest provenance (what is editable, what is simulated/AI-assisted, what was measured and what still needs human eyes/ears).
+4. Record verified lessons or explicit feedback with `python scripts/ledger.py add`. Promote a benchmark with `--confirmed` **only** after explicit user approval of a full version.
 
 ## Local toolkit
 
-Use [tool recipes](references/tools.md) for exact commands, dependencies and limitations. Use the host editor when its tools produce the better result. The toolkit inspects both sides of cuts, stabilizes a selected shot, maps beats and vocal cues, compares recordings, projects props, calculates isolated stop-and-restart curves, makes a controlled resize proof and tests the export. A report directs inspection. It cannot decide that a shot feels right.
+All 17 local tools live in `scripts/` and require only Python 3.10+, `numpy`, `scipy`, `opencv-python-headless` and `ffmpeg`/`ffprobe` (zero mandatory cloud APIs). See [tool recipes](references/tools.md) for exact commands, JSON specs, dependencies and limitations. Use the host NLE or motion engine whenever its native tools produce the stronger result.

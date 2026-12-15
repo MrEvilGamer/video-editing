@@ -1,9 +1,183 @@
-"""Verify a movie, its timestamps, audio and color. No media is written."""
+"""Verify a movie's timestamps, audio, color, black/freeze/flash defects, RMS lulls and clicks."""
 
 import argparse
 import re
+from pathlib import Path
 
-from media import Fraction, cli, json, probe, sp, sys, timing, video
+from media import (
+    Fraction,
+    cli,
+    cv,
+    decode_audio_f32,
+    frames,
+    json,
+    np,
+    probe,
+    sp,
+    sys,
+    timing,
+    video,
+)
+
+
+def parse_intervals(stderr_text, start_pat, end_pat, dur_pat):
+    starts = [float(m) for m in re.findall(start_pat, stderr_text)]
+    ends = [float(m) for m in re.findall(end_pat, stderr_text)]
+    durs = [float(m) for m in re.findall(dur_pat, stderr_text)]
+    out = []
+    for idx, st in enumerate(starts):
+        en = ends[idx] if idx < len(ends) else None
+        du = durs[idx] if idx < len(durs) else (round(en - st, 3) if en is not None else None)
+        out.append({"start": round(st, 3), "end": round(en, 3) if en is not None else None, "duration": du})
+    return out
+
+
+def deep_scan(path, v, fps, has_audio):
+    """Run L1 deep QA: blackdetect, freezedetect, 1-frame flash spikes, RMS lulls, splice clicks."""
+    deep = {}
+    # 1. Black & frozen frames via ffmpeg filters
+    vf = "blackdetect=d=0.06:pix_th=0.05,freezedetect=n=0.002:d=0.6"
+    res = sp.run(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", str(path), "-vf", vf, "-f", "null", "-"],
+        capture_output=True,
+    )
+    txt = res.stderr.decode(errors="replace")
+    deep["black_frames"] = parse_intervals(
+        txt, r"black_start:([0-9.]+)", r"black_end:([0-9.]+)", r"black_duration:([0-9.]+)"
+    )
+    deep["frozen_runs"] = parse_intervals(
+        txt, r"freeze_start:\s*([0-9.]+)", r"freeze_end:\s*([0-9.]+)", r"freeze_duration:\s*([0-9.]+)"
+    )
+
+    # 2. Single-frame flash / luma spike detector (catches 1-2 frame white/black edit glitches)
+    lumas = []
+    for _, g in frames(path, v, 0, None, small=160):
+        lumas.append(float(g.mean()))
+    flashes = []
+    if len(lumas) >= 3:
+        arr = np.asarray(lumas, dtype=np.float64)
+        for i in range(1, len(arr) - 1):
+            nbr = 0.5 * (arr[i - 1] + arr[i + 1])
+            step_l = abs(arr[i] - arr[i - 1])
+            step_r = abs(arr[i] - arr[i + 1])
+            if step_l > 42 and step_r > 42 and abs(arr[i] - nbr) > 42:
+                flashes.append({"frame": i, "seconds": round(i / float(fps), 3), "luma_spike": round(float(arr[i] - nbr), 1)})
+    deep["flash_frames"] = flashes[:30]
+
+    # 3. Audio RMS-envelope lull scan + butt-splice click detection
+    deep["rms_lulls"] = []
+    deep["splice_clicks"] = []
+    if has_audio:
+        sr = 24000
+        y, _ = decode_audio_f32(path, rate=sr, channels=1)
+        win = int(sr * 0.05)  # 50ms windows
+        if len(y) >= win * 4:
+            n_win = len(y) // win
+            blocks = y[: n_win * win].reshape(n_win, win)
+            rms = np.sqrt(np.mean(blocks * blocks, axis=1) + 1e-12)
+            db = 20.0 * np.log10(rms)
+            # Active speech/music level = 85th percentile; flag lulls > 0.65s sitting below -32 dBFS & 16 dB under active
+            active_db = float(np.percentile(db, 85))
+            lull_thresh = min(-30.0, active_db - 16.0)
+            low = db < lull_thresh
+            run_start = None
+            lulls = []
+            for idx, is_low in enumerate(low):
+                if is_low and run_start is None:
+                    run_start = idx
+                elif not is_low and run_start is not None:
+                    dur = (idx - run_start) * 0.05
+                    if dur >= 0.65:
+                        lulls.append(
+                            {
+                                "start": round(run_start * 0.05, 3),
+                                "end": round(idx * 0.05, 3),
+                                "duration": round(dur, 3),
+                                "mean_db": round(float(db[run_start:idx].mean()), 1),
+                            }
+                        )
+                    run_start = None
+            deep["rms_lulls"] = lulls[:30]
+
+            # Butt-splice click detector: sharp 1-sample derivative discontinuity exceeding local 20ms neighborhood
+            dy = np.abs(np.diff(y))
+            local_win = int(sr * 0.02)
+            kernel = np.ones(local_win) / local_win
+            local_mad = np.convolve(dy, kernel, mode="same") + 1e-4
+            ratio = dy / local_mad
+            cand = np.where((dy > 0.18) & (ratio > 26.0))[0]
+            clicks = []
+            last_c = -sr
+            for c in cand:
+                if c - last_c > int(sr * 0.08):
+                    clicks.append({"seconds": round(float(c / sr), 4), "jump": round(float(dy[c]), 4), "ratio": round(float(ratio[c]), 1)})
+                    last_c = int(c)
+            deep["splice_clicks"] = clicks[:30]
+    return deep
+
+
+def write_inspect_packet(path, v, fps, has_audio, span, out_dir):
+    """Build a Layer-4 inspection packet: contact sheet + waveform PNG + JSON stats."""
+    lo, hi = (float(x) for x in span.split(":"))
+    if lo < 0 or hi <= lo:
+        raise ValueError("Use --inspect START:END in seconds with END > START")
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=False)
+    f0 = max(0, int(round(lo * float(fps))))
+    f1 = max(f0 + 1, int(round(hi * float(fps))))
+    imgs = []
+    step = max(1, (f1 - f0) // 12)
+    for idx, img in frames(path, v, f0, f1):
+        if (idx - f0) % step == 0 and len(imgs) < 12:
+            h, w = img.shape[:2]
+            scl = min(320 / w, 320 / h, 1.0)
+            thumb = cv.resize(img, (round(w * scl), round(h * scl)), interpolation=cv.INTER_AREA)
+            tile = cv.copyMakeBorder(thumb, 4, 28, 2, 2, cv.BORDER_CONSTANT, value=(20, 20, 20))
+            cv.putText(
+                tile,
+                f"f{idx} {idx / float(fps):.2f}s",
+                (8, tile.shape[0] - 8),
+                cv.FONT_HERSHEY_SIMPLEX,
+                0.48,
+                (160, 220, 255),
+                1,
+                cv.LINE_AA,
+            )
+            imgs.append(tile)
+    if not imgs:
+        raise ValueError("No frames decoded in inspect window")
+    cols = min(4, len(imgs))
+    rows = (len(imgs) + cols - 1) // cols
+    blank = np.full_like(imgs[0], 20)
+    while len(imgs) < rows * cols:
+        imgs.append(blank)
+    grid = np.vstack([np.hstack(imgs[r * cols : (r + 1) * cols]) for r in range(rows)])
+    sheet_path = out_dir / "contact-sheet.jpg"
+    with sheet_path.open("xb") as f:
+        f.write(cv.imencode(".jpg", grid, [cv.IMWRITE_JPEG_QUALITY, 94])[1].tobytes())
+    packet = {"window": [lo, hi], "frames": [f0, f1], "contact_sheet": str(sheet_path)}
+    if has_audio:
+        y, _ = decode_audio_f32(path, rate=24000, channels=1, start=lo, duration=hi - lo)
+        W, H = 1000, 220
+        canvas = np.full((H, W, 3), 18, dtype=np.uint8)
+        cv.line(canvas, (0, H // 2), (W, H // 2), (55, 55, 55), 1)
+        if len(y) > 0:
+            bins = np.array_split(y, W)
+            for x_i, seg in enumerate(bins):
+                if len(seg) == 0:
+                    continue
+                ymin = int(H * (0.5 - 0.45 * float(seg.max())))
+                ymax = int(H * (0.5 - 0.45 * float(seg.min())))
+                cv.line(canvas, (x_i, ymin), (x_i, ymax), (110, 215, 255), 1)
+            peak_db = round(float(20 * np.log10(max(1e-9, float(np.max(np.abs(y)))))), 2)
+            rms_db = round(float(20 * np.log10(max(1e-9, float(np.sqrt(np.mean(y * y)))))), 2)
+            packet["audio_window"] = {"peak_dbfs": peak_db, "rms_dbfs": rms_db}
+        wave_path = out_dir / "waveform.png"
+        with wave_path.open("xb") as f:
+            f.write(cv.imencode(".png", canvas)[1].tobytes())
+        packet["waveform"] = str(wave_path)
+    (out_dir / "packet.json").write_text(json.dumps(packet, indent=2), encoding="utf8")
+    return packet
 
 
 def main():
@@ -14,6 +188,10 @@ def main():
     p.add_argument("--audio", action="store_true")
     p.add_argument("--size")
     p.add_argument("--peak", type=float, help="Warn above this measured true peak in dBTP")
+    p.add_argument("--lufs", type=float, help="Target integrated LUFS (warn if >2.5 LU off)")
+    p.add_argument("--deep", action="store_true", help="Run black/freeze/flash/RMS-lull/click scan")
+    p.add_argument("--inspect", help="Build Layer-4 packet for START:END seconds")
+    p.add_argument("--out", help="Fresh directory for --inspect packet")
     a = p.parse_args()
     path, doc = probe(a.source)
     v, fps = video(doc)
@@ -95,25 +273,44 @@ def main():
                 metrics[k] = float(match[1])
         if m.returncode or "dBTP" not in metrics:
             review.append(f"Audio {j} silent or meter unavailable")
-        elif a.peak is not None and metrics["dBTP"] > a.peak:
-            review.append(f"Audio {j} exceeds peak target")
+        else:
+            if a.peak is not None and metrics["dBTP"] > a.peak:
+                review.append(f"Audio {j} exceeds peak target")
+            if a.lufs is not None and "LUFS" in metrics and abs(metrics["LUFS"] - a.lufs) > 2.5:
+                review.append(f"Audio {j} loudness {metrics['LUFS']} LUFS off target {a.lufs} LUFS")
         notes.append(metrics)
-    print(
-        json.dumps(
-            {
-                "file": path.name,
-                "stored_size": size,
-                "fps": str(fps),
-                "timing": grid,
-                "color": color,
-                "decoded": result.returncode == 0,
-                "audio": notes,
-                "errors": bad,
-                "review": review,
-            },
-            indent=2,
-        )
-    )
+
+    report = {
+        "file": path.name,
+        "stored_size": size,
+        "fps": str(fps),
+        "timing": grid,
+        "color": color,
+        "decoded": result.returncode == 0,
+        "audio": notes,
+        "errors": bad,
+        "review": review,
+    }
+    if a.deep:
+        deep = deep_scan(path, v, fps, bool(audio))
+        report["deep"] = deep
+        if deep["black_frames"]:
+            review.append(f"Detected {len(deep['black_frames'])} black frame interval(s)")
+        if deep["frozen_runs"]:
+            review.append(f"Detected {len(deep['frozen_runs'])} frozen frame run(s)")
+        if deep["flash_frames"]:
+            review.append(f"Detected {len(deep['flash_frames'])} single-frame flash spike(s)")
+        if deep["rms_lulls"]:
+            review.append(f"Detected {len(deep['rms_lulls'])} RMS dead-air lull(s)")
+        if deep["splice_clicks"]:
+            review.append(f"Detected {len(deep['splice_clicks'])} potential splice click(s)")
+    if a.inspect:
+        if not a.out:
+            raise ValueError("Supply --out DIR when using --inspect")
+        report["inspect_packet"] = write_inspect_packet(path, v, fps, bool(audio), a.inspect, a.out)
+
+    report["verdict"] = "FAIL" if bad else ("PASS_WITH_WARNINGS" if review else "PASS")
+    print(json.dumps(report, indent=2))
     if bad:
         sys.exit(1)
 

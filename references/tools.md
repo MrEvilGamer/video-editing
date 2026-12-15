@@ -1,14 +1,25 @@
-# Local tool recipes
+# Local tool recipes (all 17 scripts)
 
-## Setup
+## Setup & ground rules
 
-Install by placing this folder, with SKILL.md directly inside it, at ~/.codex/skills/video-editing. Start a fresh session and invoke `$video-editing` when needed. The guidance and private history work without a video editor. The history tool uses the Python standard library. For the media tools, use Python 3.10+ with NumPy, SciPy and OpenCV. Use FFmpeg and ffprobe on PATH with libx264, AAC, ebur128 and fps_mode support. An isolated virtual environment can use `python -m pip install -r requirements.txt`. If OpenCV is already available, avoid installing a second distribution over the first.
+- **Dependencies:** Python 3.10+ with `numpy`, `scipy`, `opencv-python-headless` (`python -m pip install -r requirements.txt`) and `ffmpeg` + `ffprobe` on `PATH` (`libx264`, `aac`, `ebur128`, `loudnorm`, `ass`, `fps_mode`). Optional: `Pillow` (custom TTF fonts for `captions.py behind`). Zero API keys required.
+- **Paths & safety:** Run from this skill folder; pass absolute paths pointing to a **private working directory outside the skill**. Every writer refuses to overwrite existing files — always supply fresh versioned filenames.
+- **Verify installation:** `python tests/smoke.py` tests every script end-to-end on synthetic video/audio with zero private media or network.
+- **Frame conventions:** Zero-based frames with **exclusive ends** in decoded display order after rotation. Pass exact rational frame rates (`24000/1001`, `30000/1001`, `30`). Proof renderers enforce CFR, square pixels, progressive 8-bit Rec.709; use the host NLE for HDR, interlace, log or 10-bit mastering.
 
-Run from the skill folder. These examples use paths relative to that folder. Substitute actual absolute paths to a **private working directory outside the skill**. Running `python tests/smoke.py` exercises a generated clip and temporary history. It needs no client material or network. Scripts have `--help`. Provide fresh filenames. Treat every report, contact sheet and cue list derived from private footage as private.
+---
 
-Frame numbers are zero-based with **exclusive ends**, in decoded display order after rotation. Frame 120 at 30 fps starts at 4 s. Use exact fractions like 24000/1001. Account for timeline start timecode separately. Analyze the original before baking any effects. The renderer is for short review copies with constant rate, progressive, square pixels, 8-bit YUV and confirmed Rec.709 tags. It outputs a fresh H.264 MP4 and re-encodes the first audio track as AAC when present. It checks rate, count and color metadata. It needs a filesystem supporting hard links. Keep the original tracks and high-bit-depth grades for mastering. Use the editor for interlace, HDR, log, offset tracks, VFR, compositing in scene light or full-quality conform. Do not relabel an unknown source just to make a check pass.
+## 1. Forensic reference style cloning (`analyze_ref.py`)
 
-## Hear the beat and check sync
+```sh
+python scripts/analyze_ref.py reference.mp4 --out ref-evidence --sample-fps 2 --cut-threshold 0.42
+```
+
+Outputs `blueprint.json` (overall + hook/body/outro cuts/sec, shot-length stats, motion energy, dominant 5-hex color palette + luma/contrast/saturation/warmth, BPM candidates, RMS), 5×4 contact sheets (`sheet-01.jpg`…), `cuts-strip.jpg`, and `audio-profile.png` (spectrogram + waveform). See [style-clone](style-clone.md).
+
+---
+
+## 2. Hear the beat & check audio clock sync (`rhythm.py`)
 
 ```sh
 python scripts/rhythm.py cues mix.wav --fps 30 --start 20 --duration 10 --csv accents.csv
@@ -16,33 +27,67 @@ python scripts/rhythm.py cues mix.wav --fps 30 --start 20 --duration 10 --bpm 10
 python scripts/rhythm.py sync mix.wav export.mp4 --start 0 --duration 60 --window 1.8 --search 1
 ```
 
-Use the first pass to find possible accents. Label the actual heard events on the second. Example numbers are illustrative. All cue times and grid anchors are seconds from decoded file zero, including when using --start. Specify --rate for the **target** sample clock, default 48000. The CSV distinguishes manual labels, detected candidates and a user-anchored grid. A positive frame_error_ms means the chosen picture frame is later. Resolve manual collisions by ear. Check the final frame index fits. Treat labels as data when importing into spreadsheets.
+First pass finds spectral-flux onset candidates; second labels confirmed heard events on exact rational frames. `sync` cross-correlates up to 7 windows at 12 kHz mono to measure offset (ms), polarity and clock drift (PPM). Positive lag = comparison is late. See [sound](sound.md).
 
-Sync compares up to seven windows of shared audio at 12 kHz mono within ±search seconds. Default analysis spans 180 s. Repeat near the tail of longer material. Account for stream start offsets separately before comparing. Inconclusive, weak or repeated peaks require manual confirmation. Positive lag means the comparison is late. Negative correlation suggests polarity inversion. Drift is estimated in parts per million. Check every fit residual and test different windows. See [sound](sound.md) before changing timing. Never stretch a whole track to hide a single edit.
+---
 
-## Diagnose a join and stabilize
+## 3. Transcript + dual-pass silence/RMS rough cut (`cut_plan.py`)
+
+```sh
+# Audio-only silence + RMS lull tightening with jump-cut zoom alternation:
+python scripts/cut_plan.py raw.mp4 --preset vlog --edl edl.json --assemble rough-v1.mp4
+
+# Word-level Whisper JSON + remapped captions words:
+python scripts/cut_plan.py raw.mp4 --preset reel --words transcript.json --zoom-alt 1.075 --edl edl.json --out-words words-remapped.json --assemble rough-v1.mp4
+```
+
+Presets: `reel` (`0.35→0.14s`), `tutorial` (`0.50→0.30s`), `vlog` (`1.00→0.60s`), `doc` (`1.40→0.85s`). Combines FFmpeg `silencedetect` AND RMS-envelope lull scanning, snaps to frame boundaries, adds 15 ms splice fades when assembling (zero clicks), and remaps word timestamps through the EDL. See [story](story.md).
+
+---
+
+## 4. Diagnose cuts, inspect seams & stabilize (`motion.py`, `seams.py`)
 
 ```sh
 python scripts/motion.py cut.mp4 --cuts 90,135,300
-python scripts/seams.py cut.mp4 --cuts 90,135,300 --out new-review-folder
-python scripts/motion.py take.mp4 --first 40 --end 205 --strength .76 --sigma .105 --max-zoom 1.07 --render proof.mp4
-python scripts/motion.py proof.mp4
+python scripts/seams.py cut.mp4 --cuts 90,135,300 --out review-seams
+python scripts/motion.py take.mp4 --first 40 --end 205 --strength .76 --sigma .105 --max-zoom 1.07 --render steady.mp4
+python scripts/motion.py steady.mp4
 ```
 
-Use the first incoming frame for each known cut. Automatic candidates may include whip pans, fades, dark frames, rapid graphics or track failures. A match cut can escape detection. The seam sheets put the outgoing four frames on the left and the incoming four on the right. Read the velocity vectors with the angle and luma step. A near-hold makes the angle unreliable. Play a longer loop around each suspect edit and listen for the sound bridge. Try trimming the tail, sliding an in point, matching screen direction or adding a reaction. Preserve an intentional change of pace.
+`seams.py` generates 4+4 contact strips with measured outgoing/incoming velocity vectors, angle delta (deg) and luma jump. `motion.py` ranks residual jitter (p95% of short edge), detects reversals, solves exact constant center zoom and refuses to smooth across cuts or track losses. See [camera](camera.md).
 
-Motion measures a similarity transform on a small proxy. It ranks short-scale translation and roll residuals by 95th percentile as percent of the short side. Model_after is a prediction. Rerun the scan on the encoded result for the observed change. Compare the **same frames** at equal size. A near-still frame is a clue, including during a legitimate hold or fade. It does not establish a duplicate.
+---
 
-For a single continuous shot, adjust the smoothing window in seconds and strength from 0 to 1. The script refuses a detected break, uncertain track or excessive crop. It uses a constant center zoom. A 1.035x zoom retains about 96.6% of each dimension. Do not increase the budget until subject position, verticals, horizon and corners pass inspection. A moving subject can dominate the fit. Switch to manually selected background features or another take for those shots. See [camera](camera.md).
+## 5. Speed ramps, Cut-the-Curve transitions, portals & beat FX (`fx.py`)
 
-## Land one prop per confirmed sound
+```sh
+# C1 smooth speed ramp with 180-deg 5-sample optical shutter motion blur:
+python scripts/fx.py ramp take.mp4 ramped.mp4 --keyframes "0:1,15:1,25:5,45:0.35,60:1" --shutter 180 --samples 5
 
-Make an aligned short proof from a **moving clean take**. Prepare a full-frame, color-matched 8-bit RGB or straight-alpha RGBA PNG for each item at the reference camera pose. Photograph the contact and shadow with it. Use the same perspective, shutter, scale and lighting. Save the following structure in a local props.json beside the plates and listened.csv. The example assumes a 1920×1080 take at 30 fps, where take frame zero coincides with mix frame 690. Thus the example linen lands at take frame 30, cup at 39 and lift at 66.
+# Velocity-matched Cut-the-Curve transitions (zoom-through | inverse-zoom | whip-left/right/up/down | rack-focus | flash-cut | luma-wipe | rgb-glitch):
+python scripts/fx.py transition shotA.mp4 shotB.mp4 joined.mp4 --style zoom-through --duration 0.55
+python scripts/fx.py transition shotA.mp4 shotB.mp4 whip.mp4 --style whip-left --duration 0.45
+
+# Frame-in-frame tracked zoom-through portal (TL;TR;BR;BL corners on clip A):
+python scripts/fx.py portal room.mp4 drone.mp4 portal.mp4 --quad "520,210;980,220;975,640;515,630" --zoom-start 24 --zoom-frames 18 --reflection 0.08
+
+# Cue-driven beat-reactive FX (slam | pulse | flash | rgb; slams capped by --max-slams):
+python scripts/fx.py beat montage.mp4 punchy.mp4 --cues listened.csv --mode slam --strength 0.9 --max-slams 3
+```
+
+See [motion](motion.md) and [effects](effects.md) for Vector Law Z scale-sign discipline and restraint caps.
+
+---
+
+## 6. Planar tracking, props & 4-corner perspective screen inserts (`stage.py`)
+
+Supports both `"mode": "similarity"` (default 4-DOF) and `"mode": "homography"` (8-DOF full perspective), static RGBA `"plate"` OR moving `"video"` inserts, 4-corner `"quad"` corner-pinning, `"blend"` (`normal`/`screen`/`multiply`/`add`), `"opacity"`, `"fade_in"`/`"fade_out"`, and `"holdout"` foreground mattes:
 
 ```json
 {
-  "first": 0, "end": 90, "reference": 42,
+  "first": 0, "end": 90, "reference": 42, "mode": "homography",
   "cue_csv": "listened.csv", "cue_zero_frame": -690,
+  "holdout": "mattes/{frame}.png",
   "items": [
     {
       "plate": "linen.png", "in": "linen",
@@ -50,9 +95,9 @@ Make an aligned short proof from a **moving clean take**. Prepare a full-frame, 
       "mask": [[451,693],[935,684],[1073,822],[435,837]], "feather": 1.4
     },
     {
-      "plate": "cup.png", "in": "cup", "out": "lift",
-      "track": [[295,615],[1200,600],[1510,920],[240,962]],
-      "mask": [[619,608],[773,609],[797,752],[610,759]], "feather": 0.8
+      "video": "screen_feed.mp4", "in": 10, "out": 85, "blend": "screen", "opacity": 0.92,
+      "track": [[100,100],[700,100],[700,500],[100,500]],
+      "quad": [[220,160],[580,175],[572,410],[215,402]], "feather": 1.0
     }
   ]
 }
@@ -62,39 +107,120 @@ Make an aligned short proof from a **moving clean take**. Prepare a full-frame, 
 python scripts/stage.py clean.mp4 props.json staged.mp4
 ```
 
-Use identical source and cue rates with no retime. cue_zero_frame is the signed take frame corresponding to mix zero. Use unique manual cue names or integer absolute take frames for in/out. Omit cue_csv and cue_zero_frame for frame-only work. An omitted out persists to end. Order from back to front. A new interval can restore a removed object. Match edges carefully where one object sits on another.
+Up to 12 seconds per continuous tracked shot; verifies inlier coverage on every frame and refuses on track loss.
 
-Track points enclose a textured area on the same plane. Mask points bound the object **and shadow**. Both polygons use display [x,y] pixels at reference. Feather is Gaussian sigma in pixels. A top-level optional `"holdout": "mattes/{frame}.png"` restores original foreground from a same-size grayscale sequence with six-digit absolute frame numbers. White restores, black retains the composite. A matte is required for each selected frame when enabled.
+---
 
-This is a local similarity tracker for small movements up to 12 seconds, with a confidence check on every frame. It composites in display space. It cannot generate a plausible shadow, warp a glass reflection, turn a flat asset into a 3D plant or solve strong perspective automatically. For changing parallax, curved surfaces, large moves or moving shadows, use separate depth passes, a camera solve or practical coverage. Check every first contact and the frames between notes with [effects](effects.md).
-
-## Stop one object while time continues
+## 7. Stop one object while time continues (`retime.py` + `sound_fx.py rotor`)
 
 ```sh
 python scripts/retime.py --fps 30 --source-fps 60 --source-in 12 --first 0 --brake 12 --hold 30 --restart 42 --free 60 --end 72 --rpm 75 --csv rotor.csv
+python scripts/sound_fx.py rotor rotor-sfx.wav --curve rotor.csv --fps 30 --source fan-loop.wav
 ```
 
-Map the timeline landmarks to real audio accents. This example slows the isolated object over frames 12–30, holds to 42 and regains its original speed at 60. Supply --minimum .04 for a slight drift instead of a dead stop. The curve integrates eased speed to preserve continuous source position. The output is a CSV of keyframe values. It does not change the project automatically.
+`retime.py` outputs smoothstep speed, continuous `source_frame`, shutter bounds (`open_frame`/`close_frame`) and unwrapped `phase_degrees`. `sound_fx.py rotor` locks real or synthesized audio pitch and air-rush directly to the `speed` column.
 
-First remove camera motion from the **isolated pass**. Use source_frame as fractional source time for the object layer, or apply phase_degrees as unwrapped rotation to measured geometry using a known signed RPM. Phase is relative to the first pose. Use open_frame and close_frame to bound shutter sampling with enough source handles. Avoid adding blur twice. Reapply the original camera track at timeline time, restore the stationary hub and foreground, and shape the sound with the speed column. The held pose can lag the live original after restart. Stay on the isolated pass or match phase before rejoining.
+---
 
-## Compare detail and verify delivery
+## 8. Procedural SFX, auto-ducking mix & two-pass loudnorm (`sound_fx.py`)
 
 ```sh
-python scripts/resize.py take.mp4 larger.mp4 --first 40 --end 205 --long-edge 2560 --detail 0
-python scripts/check_cut.py export.mp4 --fps 30 --frames 900 --size 1920x1080 --audio --peak -1
+# Synthesize 48kHz stereo WAV SFX (whoosh|riser|impact|subdrop|pop|click|tick|shutter|glitch|shimmer|drone):
+python scripts/sound_fx.py synth subdrop.wav --kind subdrop --duration 1.1 --freq 90
+python scripts/sound_fx.py synth whoosh.wav --kind whoosh --duration 0.42 --pan -0.2
+
+# Mix dialogue + auto-ducked music + cue-locked SFX + two-pass -14 LUFS / -1 dBTP master:
+python scripts/sound_fx.py mix mix-spec.json master.wav
 ```
 
-Use an even long edge up to 4×. The short edge rounds to an even size. The resize uses Lanczos enlargement or area reduction. Compare optional limited luma detail gain around .15 against zero. Check real hair, lettering and movement. The tool cannot recover detail that the lens never captured.
+Example `mix-spec.json`:
+```json
+{
+  "fps": 30,
+  "cue_csv": "listened.csv",
+  "dialogue": "vo.wav",
+  "music": "bed.wav",
+  "music_gain": 0.16,
+  "auto_duck": true,
+  "duck_db": -11.0,
+  "sfx_master_gain": 1.0,
+  "target_lufs": -14.0,
+  "target_peak": -1.0,
+  "sfx": [
+    { "at": 0.0, "kind": "subdrop", "duration": 1.0, "gain": 0.5 },
+    { "at": "cup", "pre_frames": 2, "kind": "pop", "duration": 0.14, "gain": 0.35 }
+  ]
+}
+```
 
-The checker decodes the main video and audio streams, counts presentation timestamps, checks supplied expectations, measures integrated loudness and true peak per audio track and reports color tags. Size means stored raster. Errors cause a nonzero exit. Review notices such as peak overshoot, start differences or incomplete color tags need human inspection even when the exit is zero. Use [review](review.md) for the listening, viewing and editor checks.
+---
 
-## Carry feedback forward
+## 9. Cinematic color grade, 3D `.cube` LUTs & optical halation (`grade.py`)
+
+```sh
+# Look + 3D LUT + optical film halation + bloom + grain + 50/50 split-screen A/B proof:
+python scripts/grade.py shot.mp4 proof-ab.mp4 --look kodak-warm --lut film.cube --lut-strength 0.75 --halation 0.35 --bloom 0.2 --grain 0.22 --vignette 0.2 --split
+```
+
+Built-in looks: `clean`, `kodak-warm`, `teal-orange`, `noir-contrast`, `bleach-bypass`, `day-for-night`. Always audition `--split` before committing final grade.
+
+---
+
+## 10. Smart subject-tracked reframing & detail-honest resize (`reframe.py`, `resize.py`)
+
+```sh
+python scripts/reframe.py wide.mp4 reel-compare.mp4 --aspect 9:16 --mode compare --smooth 0.55
+python scripts/reframe.py wide.mp4 reel.mp4 --aspect 9:16 --mode crop --height 1920 --smooth 0.55
+python scripts/resize.py take.mp4 larger.mp4 --first 40 --end 205 --long-edge 2560 --detail 0.15
+```
+
+`reframe.py` tracks faces (with motion/saliency fallback) on a damped virtual camera (`crop`, `blur-pad`, or side-by-side `compare`). `resize.py` provides Lanczos/Area scaling with local halo-clamped luma detail comparison.
+
+---
+
+## 11. Kinetic captions & Text-Behind-Subject (`captions.py`)
+
+```sh
+# Generate safe-zone-audited ASS karaoke/pop/editorial/cinema captions + optional burn-in:
+python scripts/captions.py ass words-remapped.json --video reel.mp4 --style karaoke --max-words 4 --ass subs.ass --burn reel-captioned.mp4
+
+# Composite bold kinetic headline BEHIND a moving foreground subject:
+python scripts/captions.py behind speaker.mp4 behind.mp4 --text "BUILD" --holdout "mattes/{frame}.png" --y 0.34 --scale 0.24 --color "#FFFFFF"
+# Or with built-in green/blue/luma key fallback:
+python scripts/captions.py behind speaker.mp4 behind.mp4 --text "FOCUS" --matte green --y 0.34
+```
+
+Reports 9:16 UI safe-zone warnings (`ass`) and `mean_letter_visibility` (`behind`, warning if < 65% unobstructed).
+
+---
+
+## 12. Universal NLE timeline export (`export_nle.py`)
+
+```sh
+python scripts/export_nle.py edl.json --cues listened.csv --music bed.wav --name "Edit v1" --fcpxml edit-v1.fcpxml --otio edit-v1.otio
+```
+
+Generates FCPXML 1.10 (imports directly into DaVinci Resolve, Final Cut Pro and Premiere Pro) and vendor-neutral OpenTimelineIO `.otio` JSON with exact rational frame rates, trim ranges, punch-in transforms, markers and audio tracks.
+
+---
+
+## 13. 4-Layer delivery QA & inspection packets (`check_cut.py`)
+
+```sh
+python scripts/check_cut.py export.mp4 --fps 30 --frames 900 --size 1920x1080 --audio --peak -1 --lufs -14 --deep
+python scripts/check_cut.py export.mp4 --inspect 12.0:14.5 --out qa-packet-12s
+```
+
+`--deep` scans decode integrity, CFR grid, Rec.709 tags, LUFS/dBTP, `blackdetect`, `freezedetect`, 1-frame flash spikes, RMS dead-air lulls and butt-splice clicks, returning `verdict`: `PASS` / `PASS_WITH_WARNINGS` / `FAIL`. `--inspect` builds a Layer-4 contact sheet + waveform PNG + window audio stats.
+
+---
+
+## 14. Private editing memory (`ledger.py`)
 
 ```sh
 python scripts/ledger.py show
 python scripts/ledger.py show --project "Example" --limit 8
-python scripts/ledger.py add --project "Example" --version "v2" --kind feedback --note "Viewer lost the subject after the turn" --next "Cut on the hand at the door and compare at speed"
+python scripts/ledger.py add --project "Example" --version "v2" --kind feedback --note "Viewer lost subject after turn" --next "Cut on hand at door and compare at speed"
 ```
 
-Use test for an observation, feedback for a direct reaction, candidate for a pending review, and approved with --confirmed **only after explicit acceptance of a full version**. Recent entries and last approval are returned separately. Keep client details minimal. The local file is ~/.codex/video-editing/history.jsonl unless VIDEO_EDITING_LOG points to another private .jsonl file outside the skill. These notes persist on this machine. They do not retrain a model or travel with Git. Correct a lesson by adding a dated superseding entry. Never assume permission to publish new footage or feedback.
+Kinds: `test`, `feedback`, `candidate`, and `approved` (requires `--confirmed` after explicit full-cut user acceptance). Stored outside the skill at `~/.codex/video-editing/history.jsonl` (override via `VIDEO_EDITING_LOG`).

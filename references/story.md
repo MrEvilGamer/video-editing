@@ -7,39 +7,62 @@ In work notes, compress the brief into a promise, a question and a final image. 
 | Form | Opening question | Escalation | Payoff |
 | --- | --- | --- | --- |
 | Home tour | What would mornings here feel like? | A front door opens into lived-in details, then the view widens | Two cups recall the morning, or evening lights show someone coming home |
-| Short ad | What frustration is familiar? | Show the effort, then the actual mechanism | The result works in one uninterrupted proof shot |
+| Short ad / Reel | What frustration or bold claim grabs attention in 1.5s? | Movement within first 15 frames; show the effort, then the actual mechanism | The result works in one uninterrupted proof shot + calm CTA |
 | Interview or documentary | What might this person lose? | Let the voice set stakes. Alternate evidence, contradiction and reaction | Hold the consequence or an unresolved look. Preserve factual chronology and meaning |
+| Vlog / Talking-head | Why care right now? | Clean transcript arc, alternating visual states, B-roll proof on claims | Emotional or practical resolution + reprise of opening question |
 | Event or travel | Who are we following? | Return to the person between wide context and sensory details | Reprise the opening gesture or sound with a changed meaning |
 | Music or sport | What motion defines the performance? | Build a repeated action, break it with a pause and let effort read | Land on a real contact, breath, expression or crowd response |
 | Tutorial | What will change on screen? | Demonstrate the hard decision at legible speed. Compress repetition | Show the result and a way to check it |
 
 If a host introduces a property, keep a strong single angle with both entrance and presenter legible. Save a tighter view for sharp coverage. Let the host's question carry into evidence of the answer. Three poor crops in a split screen weaken the composition. Establish geography before compressing a walkthrough. Do not imply two distant rooms are adjacent.
 
+## Talking-head, vlog & transcript pacing (`scripts/cut_plan.py`)
+
+A pure volume-based silence cut (`silencedetect` alone) chops recordings into hundreds of jarring jump cuts and still misses breathy `−28..−36 dB` lulls. Combine **word-level timestamps** (local `whisper.cpp` / `faster-whisper`) with **dual silence + RMS-envelope** refinement:
+
+1. **Pick the cleanest take first:** Speakers repeat lines until one lands. Default to the **last complete clean take** unless an earlier take has clearly stronger energy or eye contact. Flag false starts and retakes before tightening pauses.
+2. **Protect word edges:** Pad spoken cuts **−0.08 s before** the first word and **+0.12 s after** the last word, refined to the nearest silence edge so soft consonants (`s`, `t`, `p`) never clip. Give scene/clip edges extra room (`0.35–0.60 s` lead-in/tail) — check frames so you stop before the speaker reaches for the camera.
+3. **Choose a pause budget by format** (split kept air **40% before / 60% after** the cut so each thought lands before the next breath):
+
+| Format (`--preset`) | Shorten pauses longer than (`max_pause`) | Keep (`pause_keep`) | Feel |
+| --- | --- | --- | --- |
+| `reel` (TikTok/Shorts/Ads) | `0.35 s` | `0.14 s` | Fast, punchy, zero dead air |
+| `tutorial` (Class/Demo) | `0.50 s` | `0.30 s` | Crisp, legible, zero popping |
+| `vlog` (Personal/YouTube) | `1.00 s` | `0.60 s` | Natural breathing room |
+| `doc` (Interview/Story) | `1.40 s` | `0.85 s` | Emotional weight & subtext |
+
+4. **Jump-cut punch-in grammar:**
+   - Alternate **100% / 107.5%** (or up to **1.3×–1.6×** when cutting from 4K into 1080p) on consecutive jump cuts *within the same camera angle* so the edit reads as an intentional angle shift rather than a glitch.
+   - Always reset to **100%** on a new scene or returning from B-roll.
+   - Reserve **115%+ punch-ins** for a single punchline sentence — split cleanly at its first word AND right after its last word so the punch-in never lingers accidentally.
+5. **Remap downstream timelines automatically:** Whenever you tighten an EDL (`cut_plan.py --out-words`), remap word timestamps, captions, graphic beats and SFX cues through the exact same EDL so nothing drifts out of sync.
+6. **Hook variations:** When testing multiple hooks on one approved body, lock and loudness-match the body first, swap only the opening 1.5–4 s hook (with identical color/loudness), and name variants explicitly by hook slug.
+
 ## Repair a visible cut
 
-Scrub roughly half a second on either side. Track where the eye lands, where a subject looks, which side of the action axis the camera occupies, frame scale and the speed of features crossing the screen. Compare the last four frames with the first four. Check room tone and transient placement separately.
+Scrub roughly half a second on either side. Track where the eye lands, where a subject looks, which side of the action axis the camera occupies, frame scale and the speed of features crossing the screen. Compare the last four frames with the first four (`scripts/seams.py`). Check room tone and transient placement separately.
 
 | Symptom | First repair | Test |
 | --- | --- | --- |
 | A gimbal lunges or changes direction just at the seam | Trim the settling tail or backstep. Cut inside matching travel. Choose a different take before increasing crop | Watch the horizon and doorposts at real speed |
-| Two similar angles jump | Change angle or size clearly. Cut through the hand, step or doorway on the same phase of movement | Play a loop. No repeated footfall or missing contact |
+| Two similar angles jump | Change angle or size clearly (e.g. 107.5%+ punch-in). Cut through the hand, step or doorway on the same phase of movement | Play a loop. No repeated footfall or missing contact |
 | Viewer has to search after a cut | Reframe to carry the subject to the same screen region. Use an eyeline, a reaction or a neutral wide to cross an axis | Pause just after the cut and identify the subject instantly |
-| Two pushes meet with different speeds | Match screen displacement per frame near the seam. Ease the retime upstream, keeping motion blur plausible. Restabilize the source before interpolation | Track a shared edge. It should not stall, bounce or double |
+| Two pushes meet with different speeds | Match screen displacement per frame near the seam (see [motion](motion.md) Vector Law). Ease the retime upstream, keeping motion blur plausible. Restabilize source before interpolation | Track a shared edge. It should not stall, bounce or double |
 | Interior to bright exterior flashes | Protect the outside detail. Transition exposure over the real doorway occlusion or move to a motivated insert | Inspect individual channels for clipped walls and sky |
-| Dialogue feels chopped | Keep the thought intact. Start the next voice under the current picture or carry the current voice over a reaction. Bridge the ambience and keep appropriate breaths | Listen with no picture for changed meaning, doubled syllables or dead air |
-| Transitions feel generic | Try the straight cut first. Use a real edge crossing lens, action match, shape rhyme or matched sound when it improves the reading | Show a clean version beside the effect version |
+| Dialogue feels chopped | Keep the thought intact. Start the next voice under the current picture (J-cut) or carry the current voice over a reaction (L-cut). Bridge ambience and add 15–25 ms splice fades | Listen with no picture for changed meaning, doubled syllables, clicks or dead air |
+| Transitions feel generic | Try the straight cut first. Use a real edge crossing lens, action match, shape rhyme, velocity-matched Cut-the-Curve (`fx.py transition`) or matched sound when it improves the reading | Show a clean version beside the effect version |
 
 ## Rhythm
 
 One useful comparison came from a room tour. In one cut a bright opening traveled right about a quarter of the short edge per second. The incoming room barely drifted left. Try cutting before the outgoing surge or use a doorway to hide the change. A later transition pushed through a picture into a drone shot. The scene changed radically, but screen travel pointed within two degrees of the new direction and brightness barely moved. Preserve that handoff. These measurements describe two examples. A conversation may call for deliberate stillness or opposed eyelines.
 
-Vary density by phrase. A run of small changes reads best after a stable setup and before time to inspect the result. A cut, a prop change and a loud accent compete if all land together. Pick one primary event. Let the chorus reveal more space or a consequence. On a quiet piece, the payoff can be an unbroken look. For a looping reel, test last-to-first image and sound together. For a stand-alone ending, leave a clean decay and enough time to read the final message.
+Vary density by phrase. A run of small changes reads best after a stable setup and before time to inspect the result. Count **internal visual builds** (caption changes, zoom punches, prop reveals, UI highlights) alongside hard cuts — a cut, a prop change and a loud accent compete if all land together. Pick one primary event. Schedule a **0.3–0.75 s stillness-before-climax** hold right before the biggest reveal so the hit registers. Let the chorus reveal more space or a consequence. On a quiet piece, the payoff can be an unbroken look. For a looping reel, test last-to-first image and sound together. For a stand-alone ending, leave a clean decay and enough time to read the final message.
 
 When revising, distinguish broken continuity from effective contrast. Keep the favorite moments with their approach and release. Work on the weakest transition first and compare one alternate in context.
 
 ## Fresh ideas without losing the thread
 
-Identify the repeated pattern in this specific material. Write down what the audience will expect on the third repetition. Try three versions of that moment in the working cut.
+Identify the repeated pattern in this specific material. Write down what the audience will expect on the third repetition. Try three versions of that moment in the working cut:
 
 1. **Withhold.** Let the audience hear an expected impact over a face, then reveal the result. For a performance, keep a breath where a drum would normally land.
 2. **Change the cause.** A movement initiated in one scene completes an action elsewhere. A hand shuts a notebook and the lid of a suitcase lands in the same screen position. Use a sound bridge and keep light direction coherent.
