@@ -64,11 +64,11 @@ python scripts/motion.py steady.mp4
 # C1 smooth speed ramp with 180-deg 5-sample optical shutter motion blur (short selects; video-only proof):
 python scripts/fx.py ramp take.mp4 ramped.mp4 --keyframes "0:1,15:1,25:5,45:0.35,60:1" --shutter 180 --samples 5
 
-# Velocity-matched Cut-the-Curve transitions (hard-seam styles preserve 0ms audio sync via concat+edge-fade; luma-wipe uses matched acrossfade):
+# Velocity-matched Cut-the-Curve transitions (hard-seam styles preserve 0ms audio sync via concat+edge-fade; luma-wipe uses exact video-matched acrossfade; single-sided audio is preserved with silence padding):
 python scripts/fx.py transition shotA.mp4 shotB.mp4 joined.mp4 --style zoom-through --duration 0.55
 python scripts/fx.py transition shotA.mp4 shotB.mp4 whip.mp4 --style whip-left --duration 0.45
 
-# Frame-in-frame tracked zoom-through portal (strict homography tracking refuses featureless/lost tracks; pass --static for locked shots; preserves synced audio):
+# Frame-in-frame tracked zoom-through portal (strict homography tracking refuses featureless/lost tracks and short Clip B without full-screen reveal; pass --static for locked shots; preserves synced audio):
 python scripts/fx.py portal room.mp4 drone.mp4 portal.mp4 --quad "520,210;980,220;975,640;515,630" --zoom-start 24 --zoom-frames 18 --reflection 0.08
 
 # Cue-driven beat-reactive FX (slam | pulse | flash | rgb; slams capped by --max-slams):

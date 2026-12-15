@@ -252,12 +252,42 @@ def main():
             expected_b = 2.60 if st == "luma-wipe" else 3.00  # 12f=0.40s overlap for luma-wipe; 0ms shift for hard-seam!
             assert abs(bursts[0] - 1.00) < 0.015 and abs(bursts[1] - expected_b) < 0.015, (st, bursts, expected_b)
 
-        # Portal tracking: strict refusal on featureless uniform gray clip without --static, success with --static, and synced audio on textured clip
+        # Edge Case 1: Short-clip luma-wipe at 75% overlap (18f on 24f=0.80s clip A) -> 0 ms audio delay!
+        short_a_wav = np.zeros(int(48000 * 0.8), dtype=np.float64)
+        short_a_wav[int(0.05 * 48000) : int(0.15 * 48000)] = np.sin(2 * np.pi * 1000 * t2[:4800]) * 20000
+        wav("short_a.wav", short_a_wav)
+        make_mp4("short_a.mp4", seq[:24], "short_a.wav", 30)
+        tr_short = call("fx", "transition", "short_a.mp4", "imp_b.mp4", "tr_luma75.mp4", "--style", "luma-wipe", "--duration", 0.6)
+        assert tr_short["total_frames"] == 24 + 60 - 18
+        b75 = find_bursts("tr_luma75.mp4")
+        assert len(b75) == 2 and abs(b75[1] - 1.20) < 0.015, b75  # 0.80 - 0.60 + 1.00 = 1.20s (0ms drift, NOT 1.44s!)
+        call("fx", "transition", "short_a.mp4", "imp_b.mp4", "tr_too_long.mp4", "--style", "luma-wipe", "--duration", 0.9, fail=True)
+
+        # Edge Case 2: One clip without audio preserves the other clip's audio in BOTH input orders with 0 ms drift!
+        make_mp4("imp_a_mute.mp4", seq, None, 30)
+        make_mp4("imp_b_mute.mp4", seq_b + seq_b[:15], None, 30)
+        tr_am = call("fx", "transition", "imp_a.mp4", "imp_b_mute.mp4", "tr_a_only.mp4", "--style", "whip-left", "--duration", 0.4)
+        assert tr_am["audio_mode"] == "concat_padded_silence"
+        b_am = find_bursts("tr_a_only.mp4")
+        assert len(b_am) == 1 and abs(b_am[0] - 1.00) < 0.015, b_am
+        tr_bm = call("fx", "transition", "imp_a_mute.mp4", "imp_b.mp4", "tr_b_only.mp4", "--style", "whip-left", "--duration", 0.4)
+        assert tr_bm["audio_mode"] == "concat_padded_silence"
+        b_bm = find_bursts("tr_b_only.mp4")
+        assert len(b_bm) == 1 and abs(b_bm[0] - 3.00) < 0.015, b_bm
+
+        # Portal tracking: strict refusal on featureless uniform gray clip without --static, refusal on short Clip B, success with --static, and synced audio on textured clip
         gray_seq = [np.full((h, w, 3), 128, dtype=np.uint8) for _ in range(36)]
         make_mp4("gray.mp4", gray_seq, "a.wav", 30)
+        make_mp4("short_b.mp4", seq_b[:24], "a.wav", 30)
         call(
             "fx", "portal", "gray.mp4", "clip_b.mp4", "portal_fail.mp4",
             "--quad", "90,40;230,45;225,135;85,130", "--zoom-start", 10, "--zoom-frames", 10,
+            fail=True,
+        )
+        # Edge Case 3: Short Clip B (24f) exhausted before portal cut at frame 26 -> refused before rendering!
+        call(
+            "fx", "portal", "gray.mp4", "short_b.mp4", "portal_short_b.mp4",
+            "--quad", "90,40;230,45;225,135;85,130", "--zoom-start", 14, "--zoom-frames", 12, "--static",
             fail=True,
         )
         po_static = call(
@@ -275,7 +305,7 @@ def main():
         bt = call("fx", "beat", "raw.mp4", "beat_pulse.mp4", "--at", "10,25,40", "--mode", "slam", "--max-slams", 3)
         assert Path(bt["file"]).is_file()
         call("fx", "beat", "raw.mp4", "too_many.mp4", "--at", "5,15,25,35", "--mode", "slam", "--max-slams", 3, fail=True)
-        print("[5/12] Speed ramps, 0ms-sync transitions, strict portal tracking+audio and slam cap passed")
+        print("[5/12] Speed ramps, 0ms-sync transitions (incl. 75% luma & single-audio), strict portal & slam cap passed")
 
         # 6. grade.py: synthetic 3D .cube LUT + optical film halation + bloom + grain + split A/B
         lut_lines = ["TITLE \"WarmTest\"", "LUT_3D_SIZE 2"]

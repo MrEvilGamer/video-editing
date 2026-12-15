@@ -155,42 +155,58 @@ def cmd_ramp(a):
 def build_joined_audio(
     path_a, path_b, doc_a, doc_b, start_a_s, dur_a_s, start_b_s, dur_b_s, overlap_s, tmp_wav
 ):
-    """Join two audio clips with exact video-locked timing: concat+edge-fade for hard cuts, acrossfade ONLY when video overlaps."""
+    """Join two audio clips with exact video-locked timing; pads silence if only one input has audio."""
     has_a = any(s["codec_type"] == "audio" for s in doc_a["streams"])
     has_b = any(s["codec_type"] == "audio" for s in doc_b["streams"])
-    if not (has_a and has_b):
+    if not has_a and not has_b:
         return None, "none"
+    if dur_a_s <= 0 or dur_b_s <= 0:
+        raise ValueError("Positive audio durations required for both sides of a join")
+
+    inputs = []
+    idx_a = idx_b = None
+    if has_a:
+        idx_a = len(inputs) // 2
+        inputs += ["-i", str(path_a)]
+    if has_b:
+        idx_b = len(inputs) // 2
+        inputs += ["-i", str(path_b)]
+
     end_a = start_a_s + dur_a_s
     end_b = start_b_s + dur_b_s
-    if overlap_s > 0.0:
-        d = max(0.01, min(overlap_s, dur_a_s * 0.45, dur_b_s * 0.45))
-        filt = (
-            f"[0:a:0]atrim=start={start_a_s:.6f}:end={end_a:.6f},asetpts=PTS-STARTPTS[a0];"
-            f"[1:a:0]atrim=start={start_b_s:.6f}:end={end_b:.6f},asetpts=PTS-STARTPTS[a1];"
-            f"[a0][a1]acrossfade=d={d:.6f}:c1=tri:c2=tri[out]"
-        )
-        mode = "acrossfade"
+    norm = "aformat=sample_rates=48000:channel_layouts=stereo"
+    if has_a:
+        src_a = f"[{idx_a}:a:0]atrim=start={start_a_s:.6f}:end={end_a:.6f},asetpts=PTS-STARTPTS,{norm},apad,atrim=0:{dur_a_s:.6f}"
     else:
-        # Zero-overlap hard picture join: preserve exact clip B timing (0 ms shift) with 8ms click-free edge fades!
+        src_a = f"anullsrc=r=48000:cl=stereo,atrim=0:{dur_a_s:.6f}"
+    if has_b:
+        src_b = f"[{idx_b}:a:0]atrim=start={start_b_s:.6f}:end={end_b:.6f},asetpts=PTS-STARTPTS,{norm},apad,atrim=0:{dur_b_s:.6f}"
+    else:
+        src_b = f"anullsrc=r=48000:cl=stereo,atrim=0:{dur_b_s:.6f}"
+
+    padded = not (has_a and has_b)
+    if overlap_s > 0.0:
+        if overlap_s >= min(dur_a_s, dur_b_s):
+            raise ValueError("Transition overlap must be strictly shorter than both clips")
+        filt = f"{src_a}[a0];{src_b}[a1];[a0][a1]acrossfade=d={overlap_s:.6f}:c1=tri:c2=tri[out]"
+        mode = "acrossfade_padded_silence" if padded else "acrossfade"
+    else:
+        # Zero-overlap hard picture join: exact clip B timing (0 ms shift) with 8ms click-free edge fades
         fade = min(0.008, dur_a_s * 0.2, dur_b_s * 0.2)
         filt = (
-            f"[0:a:0]atrim=start={start_a_s:.6f}:end={end_a:.6f},asetpts=PTS-STARTPTS,"
-            f"afade=t=out:st={max(0.0, dur_a_s - fade):.6f}:d={fade:.6f}[a0];"
-            f"[1:a:0]atrim=start={start_b_s:.6f}:end={end_b:.6f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d={fade:.6f}[a1];"
+            f"{src_a},afade=t=out:st={max(0.0, dur_a_s - fade):.6f}:d={fade:.6f}[a0];"
+            f"{src_b},afade=t=in:st=0:d={fade:.6f}[a1];"
             f"[a0][a1]concat=n=2:v=0:a=1[out]"
         )
-        mode = "concat_edge_fade"
+        mode = "concat_padded_silence" if padded else "concat_edge_fade"
+
     cmd = [
         "ffmpeg",
         "-v",
         "error",
         "-nostdin",
         "-y",
-        "-i",
-        str(path_a),
-        "-i",
-        str(path_b),
+        *inputs,
         "-filter_complex",
         filt,
         "-map",
@@ -226,7 +242,15 @@ def cmd_transition(a):
         raise ValueError("Clips too short for requested transition duration")
     style = a.style
     travel = max(w, h) * 0.16
-    overlap = min(half * 2, len(seq_a) - 1, len(seq_b) - 1) if style == "luma-wipe" else 0
+    if style == "luma-wipe":
+        overlap = half * 2
+        if overlap >= min(len(seq_a), len(seq_b)):
+            raise ValueError(
+                f"Luma-wipe overlap ({overlap} frames) must be strictly shorter than both clips "
+                f"({len(seq_a)} and {len(seq_b)} frames). Reduce --duration."
+            )
+    else:
+        overlap = 0
 
     def out_fx(img, u):
         # u in (0, 1] ramps toward the cut at u=1 with peak velocity at u=1
@@ -418,8 +442,15 @@ def cmd_portal(a):
     quad_ref = parse_quad(a.quad)
     z_start = int(a.zoom_start)
     z_frames = int(a.zoom_frames)
-    if z_start < 0 or z_frames < 4 or z_start + z_frames > len(seq_a):
+    cut_frame = z_start + z_frames
+    if z_start < 0 or z_frames < 4 or cut_frame > len(seq_a):
         raise ValueError("Check --zoom-start and --zoom-frames against clip A length")
+    min_reveal = 4
+    if len(seq_b) < cut_frame + min_reveal:
+        raise ValueError(
+            f"Clip B ({len(seq_b)} frames) is too short for a portal reveal at frame {cut_frame}. "
+            f"Need at least {cut_frame + min_reveal} frames of Clip B (cut + {min_reveal}-frame minimum reveal)."
+        )
     ref_idx = a.reference if a.reference is not None else z_start
     if not 0 <= ref_idx < len(seq_a):
         raise ValueError("--reference out of range")
@@ -461,15 +492,14 @@ def cmd_portal(a):
             quads[i] = cv.perspectiveTransform(quad_ref[None, :, :], H)[0].astype(np.float32)
 
     full_corners = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
-    settle = min(10, max(4, len(seq_b) // 4))
-    cut_frame = z_start + z_frames
+    settle = min(10, max(4, (len(seq_b) - cut_frame) // 2))
 
     def gen():
         b_cursor = 0
-        # Phase 1: Approach + plunge through tracked portal
+        # Phase 1: Approach + plunge through tracked portal (Clip B is verified to cover approach + reveal)
         for i in range(cut_frame):
             base = seq_a[i].astype(np.float32)
-            fb = seq_b[b_cursor % len(seq_b)]
+            fb = seq_b[b_cursor]
             b_cursor += 1
             q = quads[i]
             M_in = cv.getPerspectiveTransform(full_corners, q)
@@ -503,23 +533,21 @@ def cmd_portal(a):
             else:
                 yield img
 
-    # Preserve exact 1:1 synced audio across the portal cut when both clips carry audio
+    # Preserve exact 1:1 synced audio across the portal cut (padding silence if only one side has audio)
     with tempfile.TemporaryDirectory() as td:
-        b_rem = max(0, len(seq_b) - cut_frame)
-        wav_path, audio_mode = (None, "none")
-        if b_rem > 0:
-            wav_path, audio_mode = build_joined_audio(
-                pa,
-                pb,
-                doc_a,
-                doc_b,
-                0.0,
-                cut_frame / float(fps_a),
-                cut_frame / float(fps_a),
-                b_rem / float(fps_a),
-                0.0,
-                Path(td) / "portal.wav",
-            )
+        b_rem = len(seq_b) - cut_frame
+        wav_path, audio_mode = build_joined_audio(
+            pa,
+            pb,
+            doc_a,
+            doc_b,
+            0.0,
+            cut_frame / float(fps_a),
+            cut_frame / float(fps_a),
+            b_rem / float(fps_a),
+            0.0,
+            Path(td) / "portal.wav",
+        )
         out, count = render_sequence(a.destination, fps_a, (w, h), gen(), audio_path=wav_path)
     print(
         json.dumps(
