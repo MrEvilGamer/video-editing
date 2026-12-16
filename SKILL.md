@@ -7,6 +7,10 @@ description: Catalog footage 1-by-1 in order, plan emotionally coherent house-wi
 
 Follow the current brief. If asked for an edit, make and verify the edit. If asked for critique, a style breakdown, planning or a skill update, stay at that scope. Preserve originals and approved versions; write every revision to a fresh versioned file. For an explicitly named editor (DaVinci Resolve, Premiere, Final Cut, CapCut, Remotion, HyperFrames), work in it when available and verify the actual project and encoded export.
 
+## When the user rejects a cut
+
+Apply the [creative review](references/creative-review.md) before another assembly and before delivery. Start from the original performances and contact sheets. Develop contrasting openings and select by what the viewer understands, feels and remembers. Compare the new plan to the rejected one with `scripts/revision.py`. Reusing the best take is legitimate. Keeping the same sequence, cue points and duration while changing typography requires a clear editorial reason. Preserve requested dialogue and factual claims. Do not call an edit better on the strength of a technical pass.
+
 ## Pick the lane first
 
 Every request enters through one primary lane (combine lanes cleanly when a project spans multiple):
@@ -60,4 +64,4 @@ Read [review and handoff](references/review.md) for the **4-Layer QA Ladder**, a
 
 ## Local toolkit
 
-All 19 local scripts live in `scripts/` and require only Python 3.10+, `numpy`, `scipy`, `opencv-python-headless` and `ffmpeg`/`ffprobe` (zero mandatory cloud APIs). See [tool recipes](references/tools.md) for exact commands, JSON specs, dependencies and limitations. Use the host NLE or motion engine whenever its native tools produce the stronger result.
+The local scripts in `scripts/` use Python 3.10+, `numpy`, `scipy`, `opencv-python-headless` and `ffmpeg`/`ffprobe`. See [tool recipes](references/tools.md) for commands, dependencies and limitations. Use the host NLE or motion engine whenever its native tools produce the stronger result.

@@ -1,4 +1,6 @@
-# Local tool recipes (all 19 scripts)
+# Local tool recipes
+
+For a revision of the same shoot use `python scripts/revision.py previous.json proposed.json --fps 30000/1001`. See [creative review](creative-review.md) for the supported plan fields, comparison method and limits.
 
 ## Setup & ground rules
 
