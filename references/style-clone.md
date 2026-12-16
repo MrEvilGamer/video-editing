@@ -1,24 +1,31 @@
-# Forensic style cloning: reverse-engineer any reference video
+# Learn from an editing reference
 
-An editing style is **not a vibe** — it is a countable, nameable system: cut-density curve, internal build rate, conditional typography/framing registers, named recurring devices, color/light statistics, audio energy arc and one signature trick. Extract the system honestly, then apply its grammar to completely different footage without blindly copying content.
+Identify what causes the viewer to notice a detail, anticipate a change or feel a sense of arrival. Measure the cutting rhythm, changes within shots, framing, typography, light and sound. Write down which of those decisions the new footage can support.
 
 ---
 
 ## 1. Run forensic extraction first
 
-Keep the reference video local (if the user shares only a platform URL, ask them to supply the local file). Run:
+Keep supplied media local. Use a separate evidence directory per reference.
 
 ```sh
-python scripts/analyze_ref.py reference.mp4 --out ref-evidence --sample-fps 2
+python scripts/analyze_ref.py reference.mp4 --out ref-evidence --sample-fps 2 --full
 ```
 
-This produces:
-- `blueprint.json`: hard-cut timestamps, **cuts/sec overall + Hook (first 20%) / Body (middle 60%) / Outro (last 20%)**, shot-length distribution (`min / median / p90 / max`), camera motion energy, **dominant 5-swatch hex color palette** + mean luma/contrast/saturation/warmth, BPM candidates, onset rate and RMS level.
-- `sheet-01.jpg`, `sheet-02.jpg`, …: **5×4 contact sheets** (20 frames = 10 s per sheet at 2 fps) so you can inspect the entire arc visually in a handful of image reads.
-- `cuts-strip.jpg`: first frame after every detected cut (reveals shot-alternation grammar and flash/transition tricks).
-- `audio-profile.png`: stacked frequency spectrogram + waveform (reveals music bed entry/drops, kick spacing, sub-drops, SFX accents and quiet breaks).
+- `blueprint.json` contains cut candidates, cuts per second in the first 20%, middle 60% and last 20%, shot duration statistics, frame differences, five palette swatches, color statistics and available audio measurements.
+- `sheet-01.jpg` and subsequent pages show up to 20 sampled frames per page, including the final analyzed frame.
+- `cuts-strip.jpg` and further pages in `evidence.cuts_strips` show the incoming frames at detected cut candidates. Compare the last outgoing frames with these landings.
+- `audio-profile.png` combines a spectrogram and waveform when the source has audio.
 
 If the reference has speech, also transcribe it locally (`whisper-cli` / `faster-whisper`) to see how cuts and graphic builds align to spoken clauses.
+
+Check `coverage.truncated`, the final sample, audio duration and all pages. The default preview stops at 120 seconds. Use `--full` for a complete analysis. Sampling and histogram changes alone can miss a masked cut, count a flash twice or overlook typography built between frames. Inspect the hook, each signature moment and the exit at normal speed with audio, then step through the frames on both sides of the action. Use actual presentation timestamps for variable-rate sources.
+
+### Combining references
+
+Analyze each file separately. Keep one row per useful moment with reference, time span, spoken or musical trigger, what stays fixed, what changes inside the shot, when movement peaks and what the next shot reveals. Distinguish detector output from observations and hypotheses. Compare the same story function across examples. A fast presenter reveal and a slower architectural glide can coexist in one cut.
+
+For each proposed borrowing, name the new source take, its audible cue, the visible payoff and the fallback if focus, tracking or coverage fails. Measure hard cuts and internal builds separately. Keep a deliberate hold where the reference lets a viewer read the result. Borrow the timing or optical principle and develop a fresh detail from the shoot. See [the property reel example](property-reels.md) for practical pairings.
 
 ---
 
@@ -27,7 +34,7 @@ If the reference has speech, also transcribe it locally (`whisper-cli` / `faster
 These five distinctions separate a shallow summary ("fast cuts, bold text") from a real replicable system:
 
 1. **Catch conditional mode/register rules.** Strong editors switch looks based on *condition*, not randomness — e.g. *lowercase sans-serif rail while the speaker is on camera → uppercase serif centered full-screen when a proof card takes over*. Record the **trigger condition**, not just the two fonts.
-2. **Count internal builds, not only hard cuts.** Perceived pace is typically **1.5×–2.5× the hard-cut rate** because visual state changes *inside* a shot (word pops, punch-in zooms, highlight swipes, B-roll PiP, prop entries). Matching hard cuts/sec without matching internal builds/sec produces a sluggish clone.
+2. **Count changes within each hold.** Log word arrivals, punch-ins, changing lights and prop reveals separately from cuts. Derive their density from the example and the current performance.
 3. **Identify the once-per-video signature trick — and spend it once.** Almost every great reel or ad has ONE standout spike (a zoom-through portal, a time-stop fan, an inverted flash frame, a heavy speed ramp, a dramatic drop to dead silence). Using it once makes it memorable; repeating it five times turns it into a cheap gimmick.
 4. **Name every recurring visual device.** Give concrete names to reusable mechanics so build directives can call them cleanly — e.g.:
    - *Screenshot-over-own-blur* (`reframe.py --mode blur-pad`): any aspect-ratio evidence floated over a darkened, blurred blow-up of itself.

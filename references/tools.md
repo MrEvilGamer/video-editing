@@ -13,24 +13,24 @@
 
 ```sh
 # 1. Inspect EVERY clip 1-by-1 in natural order before choosing anything:
-python scripts/sequence.py catalog /path/to/clips --mode house-tour --project "Example Tour" --out catalog-dir
+python scripts/sequence.py catalog /path/to/clips --recursive --mode house-tour --project "Example Tour" --out catalog-dir
 
-# 2. Fill plan.template.json -> plan.json (overall_emotion, zones_order, per-shot zone/emotion/why_next, unused_clips)
+# 2. Save plan.template.json as plan.json. Complete reviews, story, selected shots and unused_clips.
 # 3. Audit spatial/chronological continuity, zero weirdness, and emotional breathing room:
-python scripts/sequence.py audit plan.json --strict
+python scripts/sequence.py audit plan.json --strict --require-review
 ```
 
-`catalog` inventories every video file in natural order (`#01`, `#02`, …), measures luminance/warmth/lighting class and middle-window camera motion (`steady`, `pan-left/right`, `tilt-up/down`, `push-in/pull-out`, `diagonal-glide`), renders paginated 3-frame-per-clip `catalog-sheet.jpg` visual review sheets, and writes `catalog.json` + `plan.template.json`. `audit` catches missing `overall_emotion`, random clip shuffling, room backtracking/revisits (`zone_backtrack`, `zone_revisit`), duplicate source spans, unaccounted catalog clips, same-zone lighting whiplash, opposing camera motion ping-pong, rushed emotional holds, robotic uniform cut lengths, and flashy transitions forced onto quiet emotional scenes. Modes: `house-tour`, `chronological`, `narrative`, `montage`. See [story](story.md).
+Read all `contact_sheets` paths in `catalog.json`. The lighting and middle-window motion estimates guide review. Record the actual [coverage per take](story.md) in the generated plan. The audit checks source identity, covered intervals, unused takes, geographic progression, pace and continuity. It validates `reviews` whenever present. Use `--require-review` to reject a missing log too. Older plans without reviews otherwise retain their original audit behavior. `--recursive` includes subfolders, so give it only original source trees.
 
 ---
 
 ## 1. Forensic reference style cloning (`analyze_ref.py`)
 
 ```sh
-python scripts/analyze_ref.py reference.mp4 --out ref-evidence --sample-fps 2 --cut-threshold 0.42
+python scripts/analyze_ref.py reference.mp4 --full --out ref-evidence --sample-fps 2 --cut-threshold 0.42
 ```
 
-Outputs `blueprint.json` (overall + hook/body/outro cuts/sec, shot-length stats, motion energy, dominant 5-hex color palette + luma/contrast/saturation/warmth, BPM candidates, RMS), 5×4 contact sheets (`sheet-01.jpg`…), `cuts-strip.jpg`, and `audio-profile.png` (spectrogram + waveform). See [style-clone](style-clone.md).
+Read `blueprint.json` for pacing, motion, color, audio and `coverage`. Inspect all pages in `evidence.contact_sheets` and `evidence.cuts_strips`. Audio sources also produce `audio-profile.png`. The default preview is 120 seconds. Choose `--max-seconds N` for a bounded preview or `--full` to include the ending. See [reference analysis](style-clone.md).
 
 ---
 

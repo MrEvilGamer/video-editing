@@ -2,6 +2,7 @@
 
 import argparse
 import subprocess as sp
+from math import gcd, isfinite
 from pathlib import Path
 
 from media import aperture, cli, cv, decode_audio_f32, frames, json, np, probe, video
@@ -56,15 +57,22 @@ def main():
     p.add_argument("--out", required=True, type=Path, help="Fresh directory for blueprint and sheets")
     p.add_argument("--sample-fps", type=float, default=2.0, help="Contact sheet sample rate (default 2 fps)")
     p.add_argument("--cut-threshold", type=float, default=0.42, help="Histogram cut sensitivity (0.25..0.75)")
-    p.add_argument("--max-seconds", type=float, default=120.0)
+    span = p.add_mutually_exclusive_group()
+    span.add_argument("--max-seconds", type=float, default=120.0, help="Preview length in seconds (default 120)")
+    span.add_argument("--full", action="store_true", help="Analyze picture and audio through the end")
     a = p.parse_args()
+    if not all(isfinite(x) and x > 0 for x in (a.sample_fps, a.max_seconds)):
+        p.error("Sample rate and duration must be positive and finite")
 
     path, doc = probe(a.reference)
     v, fps = video(doc)
     w, h = aperture(v)
     fps_f = float(fps)
     a.out.mkdir(parents=True, exist_ok=False)
-    max_f = int(round(a.max_seconds * fps_f))
+    max_f = None if a.full else max(1, int(round(a.max_seconds * fps_f)))
+    truncated = False
+    scale = min(240 / w, 240 / h, 1.0)
+    tile_size = (max(1, round(w * scale)), max(1, round(h * scale)))
 
     prev_hist = None
     prev_gray = None
@@ -73,10 +81,11 @@ def main():
     sampled = []
     cut_frames = []
     sample_every = max(1, int(round(fps_f / max(0.25, a.sample_fps))))
-    last_i = 0
+    last_i = -1
 
     for i, bgr in frames(path, v, 0, None):
-        if i >= max_f:
+        if max_f is not None and i >= max_f:
+            truncated = True
             break
         last_i = i
         small = cv.resize(bgr, (240, max(16, int(round(240 * h / w)))), interpolation=cv.INTER_AREA)
@@ -92,13 +101,19 @@ def main():
             if h_dist > a.cut_threshold and diff_m > 16.0 and (i - cuts[-1]) >= max(3, int(round(fps_f * 0.15))):
                 cuts.append(i)
                 is_cut = True
-        if i == 0 or is_cut:
-            cut_frames.append((i, bgr.copy()))
+        # Keep a thumbnail for the last decoded frame, never a stack of full 4K sources.
+        last = cv.resize(bgr, tile_size, interpolation=cv.INTER_AREA)
+        if is_cut:
+            cut_frames.append((i, last))
         if i % sample_every == 0:
-            sampled.append((i, bgr.copy()))
+            sampled.append((i, last))
         prev_hist = hist
         prev_gray = gray
 
+    if last_i < 0:
+        raise ValueError("No decodable reference frames")
+    if sampled[-1][0] != last_i:
+        sampled.append((last_i, last))
     total_frames = last_i + 1
     dur = total_frames / fps_f
     boundaries = cuts + [total_frames]
@@ -122,66 +137,41 @@ def main():
             "p90": round(float(np.percentile(shot_lengths, 90)), 3) if shot_lengths else 0,
             "max": max(shot_lengths) if shot_lengths else 0,
         },
-        "cut_timestamps_s": [round(c / fps_f, 3) for c in cuts[1:][:120]],
+        "cut_timestamps_s": [round(c / fps_f, 3) for c in cuts[1:]],
     }
 
-    # Build 5x4 contact sheets
-    thumbs = []
-    for idx, img in sampled[:120]:
-        scl = min(240 / w, 240 / h, 1.0)
-        th = cv.resize(img, (round(w * scl), round(h * scl)), interpolation=cv.INTER_AREA)
-        tile = cv.copyMakeBorder(th, 2, 24, 2, 2, cv.BORDER_CONSTANT, value=(18, 18, 18))
-        cv.putText(
-            tile,
-            f"{idx / fps_f:.1f}s (f{idx})",
-            (6, tile.shape[0] - 7),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.44,
-            (220, 220, 220),
-            1,
-            cv.LINE_AA,
-        )
-        thumbs.append(tile)
-    sheet_files = []
-    for k, grid in enumerate(tile_grid(thumbs, cols=5, rows=4) or [], 1):
-        sp_path = a.out / f"sheet-{k:02d}.jpg"
-        with sp_path.open("xb") as f:
-            f.write(cv.imencode(".jpg", grid, [cv.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
-        sheet_files.append(sp_path.name)
+    def sheets(entries, cuts_only=False):
+        paths = []
+        for offset in range(0, len(entries), 20):
+            tiles = []
+            for idx, img in entries[offset : offset + 20]:
+                tile = cv.copyMakeBorder(img, 2, 24, 2, 2, cv.BORDER_CONSTANT, value=(18, 18, 18))
+                label = f"{idx / fps_f:.2f}s f{idx}"
+                cv.putText(tile, label, (5, tile.shape[0] - 7), cv.FONT_HERSHEY_SIMPLEX,
+                           0.40, (130, 210, 255) if cuts_only else (220, 220, 220), 1, cv.LINE_AA)
+                tiles.append(tile)
+            grid = tile_grid(tiles, cols=min(5, len(tiles)), rows=(len(tiles) + 4) // 5)[0]
+            page = len(paths) + 1
+            name = f"sheet-{page:02d}.jpg"
+            if cuts_only:
+                name = "cuts-strip.jpg" if page == 1 else f"cuts-strip-{page:02d}.jpg"
+            with (a.out / name).open("xb") as f:
+                f.write(cv.imencode(".jpg", grid, [cv.IMWRITE_JPEG_QUALITY, 92])[1].tobytes())
+            paths.append(name)
+        return paths
 
-    # Cut landing strip (up to 20 cuts)
-    cut_tiles = []
-    for idx, img in cut_frames[:20]:
-        scl = min(240 / w, 240 / h, 1.0)
-        th = cv.resize(img, (round(w * scl), round(h * scl)), interpolation=cv.INTER_AREA)
-        tile = cv.copyMakeBorder(th, 2, 24, 2, 2, cv.BORDER_CONSTANT, value=(24, 20, 18))
-        cv.putText(
-            tile,
-            f"cut {idx / fps_f:.2f}s",
-            (6, tile.shape[0] - 7),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.44,
-            (130, 210, 255),
-            1,
-            cv.LINE_AA,
-        )
-        cut_tiles.append(tile)
-    cut_strip_name = None
-    if cut_tiles:
-        cgrid = tile_grid(cut_tiles, cols=min(5, len(cut_tiles)), rows=(len(cut_tiles) + 4) // 5)[0]
-        cp = a.out / "cuts-strip.jpg"
-        with cp.open("xb") as f:
-            f.write(cv.imencode(".jpg", cgrid, [cv.IMWRITE_JPEG_QUALITY, 92])[1].tobytes())
-        cut_strip_name = cp.name
-
-    swatches, color_stats = dominant_palette([im for _, im in sampled[:40]], k=5)
+    sheet_files = sheets(sampled)
+    cut_files = sheets(cut_frames, cuts_only=True)
+    palette_indices = np.linspace(0, len(sampled) - 1, min(len(sampled), 40), dtype=int)
+    swatches, color_stats = dominant_palette([sampled[i][1] for i in palette_indices], k=5)
 
     # Audio profile (BPM candidates + onset rate + waveform/spectrogram image)
     audio_info = {"present": False}
     has_audio = any(s["codec_type"] == "audio" for s in doc["streams"])
     if has_audio:
-        y12, _ = decode_audio_f32(path, rate=12000, channels=1, duration=min(dur, 180.0))
+        y12, _ = decode_audio_f32(path, rate=12000, channels=1, duration=dur if truncated else None)
         audio_info["present"] = True
+        audio_info["analyzed_s"] = round(len(y12) / 12000, 3)
         if len(y12) >= 3000:
             tt, _, guesses = onsets(y12)
             audio_info["tempo_candidates"] = guesses
@@ -195,10 +185,9 @@ def main():
                 "error",
                 "-nostdin",
                 "-y",
+                *(["-t", str(dur)] if truncated else []),
                 "-i",
                 str(path),
-                "-t",
-                str(min(dur, 180.0)),
                 "-lavfi",
                 "[0:a:0]showspectrumpic=s=1024x320:legend=0[s];[0:a:0]showwavespic=s=1024x160:colors=0x66ccff[w];[s][w]vstack[out]",
                 "-map",
@@ -214,8 +203,15 @@ def main():
     blueprint = {
         "source": path.name,
         "resolution": [w, h],
-        "aspect": "9:16" if h > w else ("1:1" if h == w else "16:9"),
+        "aspect": f"{w // gcd(w, h)}:{h // gcd(w, h)}",
         "fps": str(fps),
+        "coverage": {
+            "truncated": truncated,
+            "decoded_frames_analyzed": total_frames,
+            "sample_frames": [idx for idx, _ in sampled],
+            "cut_frames": cuts[1:],
+            "palette_frames": [sampled[i][0] for i in palette_indices],
+        },
         "pacing": pacing,
         "motion_energy": {
             "mean_frame_diff": round(float(np.mean(motion_vals)), 2) if motion_vals else 0.0,
@@ -223,7 +219,8 @@ def main():
         },
         "color": {"palette": swatches, "stats": color_stats},
         "audio": audio_info,
-        "evidence": {"contact_sheets": sheet_files, "cuts_strip": cut_strip_name},
+        "evidence": {"contact_sheets": sheet_files, "cuts_strip": cut_files[0] if cut_files else None,
+                     "cuts_strips": cut_files},
     }
     (a.out / "blueprint.json").write_text(json.dumps(blueprint, indent=2), encoding="utf8")
     print(json.dumps(blueprint, indent=2))

@@ -55,6 +55,14 @@ L4  Inspection Packet   check_cut.py <export.mp4> --inspect START:END --out pack
 
 Anything structural (dropping scenes, rewriting story order, changing creative direction) goes to the user with a concise report and Layer-4 inspection evidence.
 
+### When the checks disagree
+
+- Keep signal integrity, motion, attachment, sequence and live editor import as separate results. A clean decode and zero audio lag say nothing about a sliding title. A `NOT_CHECKED` or `UNVERIFIED` interval remains open. Keep the measured peak, missing frames, time range and next action in the report.
+- Declare transitions and deliberate accelerations from the edit plan before checking. Measure surrounding steady spans, inspect the transition at speed and step across both ends. If changing light, parallax or stationary type confuses the global tracker, compare the matched clean pass and follow independent features such as light mounts, jambs and roof corners. Check forward and backward agreement. Record exactly what the local evidence covers. Never exclude a bump just to get a pass.
+- For a screen label, compare a distinctive patch of glyph edges on every settled frame of the encoded movie. Check correlation confidence, competing peaks, clipping and occlusion. A fixed position at integer resolution leaves subpixel movement unresolved. A plane still needs all four corners, and a prop still needs its own contact. Never downgrade a failing plane to one point or shorten a hold to hide a lost track.
+- For a sequence warning, check room progression and the actual incoming and outgoing images. Camera file order can disagree with a narrated tour. Preserve the reason for a justified reorder and report the warning. Keep callbacks tied to a real story return.
+- After a repair, rebuild affected derivatives from that revision, including clean and mobile copies, the timeline and its referenced shots. Recheck the exact handoff files. Compare decoded audio against the master at several points, then verify lips, syllables and visual cues separately. Validate frame counts, contiguous timeline offsets, paths, marker locations and stereo lanes. List simulations, baked effects, editable elements and any untested import.
+
 ### Final human-eye checklist
 - Confirm spellings, proper nouns, addresses, credits and disclosures at **1:1 resolution** (300 px contact tiles hide glyph errors).
 - Verify 9:16 safe zones (top 220 px, bottom 450 px, right UI column below y=1155 at 1080×1920) and zero face coverage by cards/captions.

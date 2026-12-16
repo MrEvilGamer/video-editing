@@ -1,6 +1,7 @@
 """Catalog clips 1-by-1 in order and audit house-wise, clip-wise and emotional sequence continuity."""
 
 import argparse
+import math
 import re
 from pathlib import Path
 
@@ -69,13 +70,14 @@ def natural_key(path):
     return [int(p) if p.isdigit() else p for p in parts]
 
 
-def collect_clips(inputs):
+def collect_clips(inputs, recursive=False):
     files = []
     for raw in inputs:
         p = Path(raw).expanduser().resolve()
         if p.is_dir():
-            found = [f for f in p.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS]
-            files.extend(sorted(found, key=natural_key))
+            entries = p.rglob("*") if recursive else p.iterdir()
+            found = [f for f in entries if f.is_file() and f.suffix.lower() in VIDEO_EXTS]
+            files.extend(sorted(found, key=lambda f: [natural_key(part) for part in f.relative_to(p).parts]))
         elif p.is_file():
             files.append(p)
         else:
@@ -83,7 +85,7 @@ def collect_clips(inputs):
     seen = set()
     ordered = []
     for f in files:
-        key = str(f).casefold()
+        key = f
         if key not in seen:
             seen.add(key)
             ordered.append(f)
@@ -93,7 +95,7 @@ def collect_clips(inputs):
 
 
 def sample_clip_visuals(path, v, fps, n_frames):
-    """Sample 3 representative frames (in/mid/out) plus a short middle burst for camera motion."""
+    """Sample near 15%, 50% and 85% plus a short middle burst for camera motion."""
     fps_f = max(1.0, float(fps))
     picks = sorted({max(0, int(n_frames * q)) for q in (0.15, 0.50, 0.85)})
     thumbs = []
@@ -102,13 +104,13 @@ def sample_clip_visuals(path, v, fps, n_frames):
         end_i = min(n_frames, idx + 1)
         got = list(frames(path, v, idx, end_i))
         if not got:
-            continue
+            raise ValueError(f"Missing sample at frame {idx} of {path}")
         img = got[0][1]
         h, w = img.shape[:2]
-        scl = min(240 / max(1, w), 135 / max(1, h), 1.0)
+        scl = min(240 / max(w, h), 1.0)
         th = cv.resize(img, (max(2, round(w * scl)), max(2, round(h * scl))), interpolation=cv.INTER_AREA)
         thumbs.append(th)
-        small = cv.resize(img, (160, 90), interpolation=cv.INTER_AREA)
+        small = th
         hsv = cv.cvtColor(small, cv.COLOR_BGR2HSV)
         b, g, r = cv.split(small.astype(np.float32))
         luma = 0.0722 * b + 0.7152 * g + 0.2126 * r
@@ -174,6 +176,7 @@ def sample_clip_visuals(path, v, fps, n_frames):
 
     return {
         "thumbs": thumbs,
+        "sample_frames": picks,
         "mean_luma": mean_luma,
         "warmth": warmth,
         "saturation": sat,
@@ -185,8 +188,18 @@ def sample_clip_visuals(path, v, fps, n_frames):
     }
 
 
+def fit_tile(image, width, height):
+    h, w = image.shape[:2]
+    ratio = min(width / w, height / h)
+    tw, th = max(1, round(w * ratio)), max(1, round(h * ratio))
+    left, top = (width - tw) // 2, (height - th) // 2
+    tile = np.full((height, width, 3), 24, dtype=np.uint8)
+    tile[top:top + th, left:left + tw] = cv.resize(image, (tw, th), interpolation=cv.INTER_AREA)
+    return tile
+
+
 def write_catalog_sheets(rows, thumbs_per_row, out_dir, per_sheet=16):
-    tile_w, tile_h = 240, 135
+    tile_w = 240
     label_h = 28
     paths = []
     total_sheets = max(1, (len(rows) + per_sheet - 1) // per_sheet)
@@ -195,10 +208,11 @@ def write_catalog_sheets(rows, thumbs_per_row, out_dir, per_sheet=16):
         chunk_thumbs = thumbs_per_row[s_idx * per_sheet : (s_idx + 1) * per_sheet]
         row_imgs = []
         for row, thumbs in zip(chunk_rows, chunk_thumbs):
+            tile_h = max([135] + [im.shape[0] for im in thumbs])
             strip = []
             for idx in range(3):
                 if idx < len(thumbs):
-                    im = cv.resize(thumbs[idx], (tile_w, tile_h), interpolation=cv.INTER_AREA)
+                    im = fit_tile(thumbs[idx], tile_w, tile_h)
                 else:
                     im = np.full((tile_h, tile_w, 3), 24, dtype=np.uint8)
                 strip.append(im)
@@ -231,7 +245,7 @@ def write_catalog_sheets(rows, thumbs_per_row, out_dir, per_sheet=16):
 def cmd_catalog(a):
     out_dir = Path(a.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=False)
-    clips = collect_clips(a.inputs)
+    clips = collect_clips(a.inputs, recursive=a.recursive)
     rows = []
     thumbs_all = []
     for idx, clip_path in enumerate(clips, 1):
@@ -281,6 +295,10 @@ def cmd_catalog(a):
         "overall_emotion": "",
         "story_promise": "",
         "zones_order": DEFAULT_HOUSE_ZONES if a.mode == "house-tour" else [],
+        "reviews": [
+            {"clip_index": r["clip_index"], "coverage": "pending", "ranges_s": [], "observation": ""}
+            for r in rows
+        ],
         "shots": [
             {
                 "clip_index": r["clip_index"],
@@ -321,18 +339,54 @@ def _norm_key(value):
 
 
 def _source_key(value, base_dir):
-    raw = str(value or "").strip()
-    if not raw:
-        return ""
-    p = Path(raw)
-    if not p.is_absolute():
-        cand = (base_dir / p).resolve()
-        if cand.exists():
-            return str(cand).casefold()
-    return p.name.casefold()
+    return (base_dir / Path(value)).resolve()
 
 
-def audit_plan(plan_path, catalog_path=None):
+def review_coverage(rows, catalog, selections, issue):
+    """Check the editor's log against source time. Decoding alone never marks a clip reviewed."""
+    counts = {"samples": 0, "ranges": 0, "full": 0}
+    if not isinstance(rows, list) or not catalog:
+        issue("FAIL", "missing_review_data", "Supply the source catalog and a reviews list.")
+        return counts
+    seen = set()
+    for row in rows:
+        index = row.get("clip_index") if isinstance(row, dict) else None
+        if type(index) is not int or index not in catalog or index in seen:
+            issue("FAIL", "invalid_review_index", f"Unknown or repeated review index {index}.")
+            continue
+        seen.add(index)
+        mode = _norm_key(row.get("coverage"))
+        note = row.get("observation")
+        if mode not in counts or not isinstance(note, str) or _norm_key(note) in ("", "todo", "tbd", "pending"):
+            issue("FAIL", "unreviewed_clip", f"Record coverage and a take-specific observation for clip #{index}.")
+            continue
+        spans = row.get("ranges_s", [])
+        duration = float(catalog[index]["duration_s"])
+        if not isinstance(spans, list) or (mode == "ranges") != bool(spans) or any(
+            not isinstance(span, list) or len(span) != 2
+            or any(type(n) not in (float, int) or not math.isfinite(n) for n in span)
+            or not 0 <= span[0] < span[1] <= duration + 0.001
+            for span in spans
+        ):
+            issue("FAIL", "invalid_review_ranges", f"Check reviewed source intervals for clip #{index}.")
+            continue
+        counts[mode] += 1
+        if mode == "full":
+            continue
+        for start, end, shot in selections.get(index, []):
+            covered = start
+            for a, b in sorted(spans):
+                if a <= covered + 0.001:
+                    covered = max(covered, b)
+            if covered < end - 0.001:
+                issue("FAIL", "unseen_selection",
+                      f"Review clip #{index} in motion from {start:g} to {end:g}s with handles.", shot)
+    for index in sorted(catalog.keys() - seen):
+        issue("FAIL", "missing_clip_review", f"No review recorded for clip #{index}.")
+    return counts
+
+
+def audit_plan(plan_path, catalog_path=None, require_review=False):
     plan_file = Path(plan_path).expanduser().resolve()
     plan = json.loads(plan_file.read_text(encoding="utf8"))
     base_dir = plan_file.parent
@@ -340,17 +394,22 @@ def audit_plan(plan_path, catalog_path=None):
     cat_file = catalog_path or plan.get("catalog_file")
     catalog_by_idx = {}
     catalog_by_name = {}
+    catalog_by_path = {}
     catalog_clips = []
     if cat_file:
         cp = Path(cat_file)
-        if not cp.is_absolute():
-            cp = (base_dir / cp).resolve()
+        cp = (Path.cwd() if catalog_path else base_dir) / cp
         if cp.is_file():
             cat_doc = json.loads(cp.read_text(encoding="utf8"))
             catalog_clips = cat_doc.get("clips", [])
             for item in catalog_clips:
-                catalog_by_idx[int(item["clip_index"])] = item
-                catalog_by_name[Path(item["source"]).name.casefold()] = item
+                key = _source_key(item["source"], cp.parent)
+                ci = int(item["clip_index"])
+                if ci in catalog_by_idx or key in catalog_by_path:
+                    raise ValueError(f"Duplicate catalog ID or path for clip #{ci}")
+                catalog_by_idx[ci] = item
+                catalog_by_path[key] = item
+                catalog_by_name.setdefault(key.name.casefold(), []).append(item)
 
     mode = _norm_key(plan.get("mode") or "house-tour")
     if mode not in ("house-tour", "chronological", "narrative", "montage"):
@@ -369,6 +428,34 @@ def audit_plan(plan_path, catalog_path=None):
         if shot_index is not None:
             entry["shot_index"] = shot_index
         issues.append(entry)
+
+    if cat_file and not catalog_clips:
+        add_issue("FAIL", "missing_catalog", f"Cannot verify coverage from a missing or empty catalog at {cp}.")
+
+    def resolve_clip(row, shot_number=None):
+        raw = row.get("clip_index")
+        if raw is not None and not re.fullmatch(r"[1-9][0-9]*", str(raw)):
+            raise ValueError(f"Invalid clip_index {raw!r}. Use a positive integer.")
+        selected = catalog_by_idx.get(int(raw)) if raw is not None else None
+        src = str(row.get("source") or "").strip()
+        if not catalog_clips:
+            return None
+        if raw is not None and selected is None:
+            add_issue("FAIL", "unknown_clip_index", f"Unknown catalog clip #{raw}.", shot_number)
+            return None
+        if not src and selected:
+            return selected
+        matched = catalog_by_path.get(_source_key(src, base_dir)) if src else None
+        if not matched and src and Path(src).name == src:
+            options = catalog_by_name.get(src.casefold(), [])
+            if selected in options:
+                matched = selected
+            elif len(options) == 1:
+                matched = options[0]
+        if not matched or (selected and matched != selected):
+            add_issue("FAIL", "catalog_identity", f"Check catalog ID and exact source path for {src!r}.", shot_number)
+            return None
+        return matched
 
     overall_emotion = str(plan.get("overall_emotion") or "").strip()
     if len(overall_emotion) < 12 or overall_emotion.casefold() in ("none", "tbd", "todo", "n/a"):
@@ -413,34 +500,28 @@ def audit_plan(plan_path, catalog_path=None):
     emotions = []
     zone_path = []
     used_indices = set()
-    used_names = set()
+    selections = {}
 
     for idx, raw_shot in enumerate(shots):
         s_num = idx + 1
-        cat = None
-        c_idx = raw_shot.get("clip_index")
+        cat = resolve_clip(raw_shot, s_num)
+        c_idx = cat["clip_index"] if cat else raw_shot.get("clip_index")
         if c_idx is not None:
             c_idx = int(c_idx)
-            used_indices.add(c_idx)
-            cat = catalog_by_idx.get(c_idx)
+            if cat:
+                used_indices.add(c_idx)
         src_str = str(raw_shot.get("source") or (cat["source"] if cat else "")).strip()
         if not src_str:
             add_issue("FAIL", "missing_source", "Shot is missing source filename/path.", s_num)
-        else:
-            s_key = _source_key(src_str, base_dir)
-            used_names.add(Path(src_str).name.casefold())
-            if cat is None:
-                cat = catalog_by_name.get(Path(src_str).name.casefold())
-                if cat is not None and c_idx is None:
-                    c_idx = int(cat["clip_index"])
-                    used_indices.add(c_idx)
 
         in_s = float(raw_shot.get("in_s", 0.0))
         out_s = float(raw_shot.get("out_s", cat["duration_s"] if cat else 0.0))
         dur_s = round(out_s - in_s, 4)
-        if dur_s <= 0.05:
+        if cat:
+            selections.setdefault(c_idx, []).append((in_s, out_s, s_num))
+        if not math.isfinite(dur_s) or in_s < 0 or dur_s <= 0.05:
             add_issue("FAIL", "invalid_span", f"Shot span [{in_s}, {out_s}] must have positive duration.", s_num)
-        elif cat and out_s > float(cat["duration_s"]) + 0.15:
+        elif cat and out_s > float(cat["duration_s"]) + 0.001:
             add_issue(
                 "FAIL",
                 "span_exceeds_source",
@@ -486,7 +567,7 @@ def audit_plan(plan_path, catalog_path=None):
 
         # Duplicate overlapping source span guard
         if src_str and dur_s > 0.05 and not is_callback:
-            sk = _source_key(src_str, base_dir)
+            sk = c_idx if cat else _source_key(src_str, base_dir)
             for prev_num, (p0, p1) in seen_spans.get(sk, []):
                 ov = min(out_s, p1) - max(in_s, p0)
                 if ov > 0.25:
@@ -684,15 +765,19 @@ def audit_plan(plan_path, catalog_path=None):
     # Check catalog coverage so clips aren't ignored without inspection
     unaccounted = []
     if catalog_clips:
-        unused_indices = {int(u["clip_index"]) for u in unused if u.get("clip_index") is not None}
-        unused_names = {Path(str(u.get("source", ""))).name.casefold() for u in unused if u.get("source")}
+        unused_indices = set()
         for u_idx, u in enumerate(unused, 1):
+            item = resolve_clip(u)
+            if item:
+                ci = int(item["clip_index"])
+                if ci in used_indices or ci in unused_indices:
+                    add_issue("FAIL", "conflicting_disposition", f"Check repeated or contradictory skip for clip #{ci}.")
+                unused_indices.add(ci)
             if len(str(u.get("reason") or "").strip()) < 4:
                 add_issue("REVIEW", "missing_skip_reason", f"unused_clips entry #{u_idx} needs a brief reason.")
         for item in catalog_clips:
             ci = int(item["clip_index"])
-            nm = Path(item["source"]).name.casefold()
-            if ci not in used_indices and nm not in used_names and ci not in unused_indices and nm not in unused_names:
+            if ci not in used_indices and ci not in unused_indices:
                 unaccounted.append(f"#{ci:02d} {item['filename']}")
         if unaccounted:
             add_issue(
@@ -701,6 +786,9 @@ def audit_plan(plan_path, catalog_path=None):
                 f"Clips in catalog not placed or listed in unused_clips: {', '.join(unaccounted[:8])}. Review every clip 1-by-1.",
             )
 
+    coverage = None
+    if require_review or "reviews" in plan:
+        coverage = review_coverage(plan.get("reviews"), catalog_by_idx, selections, add_issue)
     fails = [x for x in issues if x["severity"] == "FAIL"]
     reviews = [x for x in issues if x["severity"] == "REVIEW"]
     status = "FAIL" if fails else ("REVIEW" if reviews else "PASS")
@@ -710,6 +798,7 @@ def audit_plan(plan_path, catalog_path=None):
         "mode": mode,
         "overall_emotion": overall_emotion,
         "shot_count": len(shots),
+        "logged_review": coverage,
         "total_duration_s": round(sum(durations), 3),
         "zone_path": zone_path,
         "emotional_arc": emotions,
@@ -720,7 +809,7 @@ def audit_plan(plan_path, catalog_path=None):
 
 
 def cmd_audit(a):
-    report = audit_plan(a.plan, catalog_path=a.catalog)
+    report = audit_plan(a.plan, catalog_path=a.catalog, require_review=a.require_review)
     print(json.dumps(report, indent=2))
     if report["status"] == "FAIL" or (a.strict and report["status"] != "PASS"):
         sys.exit(1)
@@ -735,11 +824,13 @@ def main():
     c.add_argument("--out", required=True, help="Fresh output directory for catalog.json, plan.template.json and contact sheet")
     c.add_argument("--mode", choices=["house-tour", "chronological", "narrative", "montage"], default="house-tour")
     c.add_argument("--project", help="Project name for the generated plan template")
+    c.add_argument("--recursive", action="store_true", help="Include nested camera folders below each input")
 
     au = sub.add_parser("audit", help="Verify 1-by-1 house-wise/clip-wise order, anti-weirdness and emotional pacing")
     au.add_argument("plan", help="Sequence plan JSON file")
     au.add_argument("--catalog", help="Optional catalog.json override to check full clip coverage and measured descriptors")
     au.add_argument("--strict", action="store_true", help="Exit nonzero on REVIEW warnings as well as FAIL errors")
+    au.add_argument("--require-review", action="store_true", help="Require a coverage log and motion review of selects")
 
     args = p.parse_args()
     if args.cmd == "catalog":

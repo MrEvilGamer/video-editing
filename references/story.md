@@ -7,10 +7,26 @@ Never grab clips randomly, shuffle rooms for variety, or chop footage mechanical
 ### Step 1: Catalog every single clip 1-by-1 before choosing anything
 
 ```sh
-python scripts/sequence.py catalog /path/to/clips --mode house-tour --out catalog-dir
+python scripts/sequence.py catalog /path/to/source-folders --recursive --mode house-tour --out catalog-dir
 ```
 
-Open `catalog-sheet.jpg` and inspect **every clip in natural 1-by-1 order** (start, middle, end, lighting, camera move and audio) before touching a timeline. Listen to the entire song or voice track end-to-end too. Every clip in the shoot must be accounted for in `plan.json` — either placed deliberately with a `why_next` reason or logged in `unused_clips` with why it was skipped (e.g. shaky duplicate take).
+Use the source tree only. Keep exports, references and proxies separate. Compare the count and paths against the original inventory, including camera subfolders, unsupported formats and unreadable files. Follow every path in `catalog.json → contact_sheets`. The singular key points to page one. The default samples near 15%, 50% and 85% leave both ends and most of the motion unseen. A short middle motion estimate cannot rule out a bumped entrance, a focus hunt or the best gesture near the end.
+
+1. **Screen first, choose second.** Inspect every take in order. Listen to all dialogue and the supplied score through the ending. Group alternatives by room, action or line. Expand ambiguous, long, multi-action or near-duplicate clips to full playback. If the user asks for all footage watched in full, give every clip that treatment and state any gaps.
+2. **Compare like with like.** Play plausible alternatives at normal speed through the action and both joins. Inspect real focus on the face or detail at delivery size, usable lead-in and exit, motion axis, foreground parallax, window exposure, sound and the emotional read. Save the best interval and a fallback when available. Prefer a clean entrance and a convincing landing over a dramatic middle frame. Record one concrete reason the winner serves the adjacent shots better.
+3. **Keep the evidence.** Copy `plan.template.json` to a working plan. Retain one `reviews` row per catalog ID, including rejects. A sample-only rejection needs a visible reason. Every chosen shot needs a source interval reviewed in motion plus its real edit handles where available. Record skips in `unused_clips` with a reason and preserve the catalog IDs for same-named camera files.
+
+```json
+{
+  "reviews": [
+    {"clip_index": 1, "coverage": "ranges", "ranges_s": [[1.0, 6.5]], "observation": "Hinge visible through the push, settles before the turn."},
+    {"clip_index": 2, "coverage": "samples", "ranges_s": [], "observation": "The porch post obscures the doorway in all three views."},
+    {"clip_index": 3, "coverage": "full", "ranges_s": [], "observation": "Cleanest delivery of the last line, with a usable pause."}
+  ]
+}
+```
+
+Use ascending source seconds in each half-open interval even for reverse moves. `full` means the entire clip was actually played. Keep `pending` until reviewed. The audit checks the written observations and interval coverage. It cannot witness playback, judge the quality of a take or check a file that was never inventoried. Give separate counts when asked how much was watched.
 
 ### Step 2: Walk 1-by-1 — house-wise (spatial) or clip-wise (chronological)
 
@@ -39,7 +55,7 @@ Weirdness breaks emotion instantly. Before adding a single effect, audit and eli
 3. **Let emotional shots breathe:** Protect `>= 1.8 s` on breathing/emotional beats (`arrival`, `warmth`, `breath`, `wonder`, `payoff`, `exhale`) in tours and narrative films (and `>= 1.2 s` on stillness/exhale beats even in fast montages). Vary shot lengths with the music's **emotional phrasing** (quiet verses, vocal lifts, breaths, silence, chorus swell, natural decay) — never chop 5+ shots into identical mechanical durations.
 4. **Audit before assembling:**
    ```sh
-   python scripts/sequence.py audit plan.json --strict
+   python scripts/sequence.py audit plan.json --strict --require-review
    ```
    Fix every `FAIL` (missing overall emotion, random clip order, room backtracking/revisit, duplicate source spans, excessive callbacks) and resolve `REVIEW` flags (unaccounted catalog clips, abrupt skipped rooms, lighting whiplash, motion ping-pong, rushed emotional holds, robotic uniform cut lengths, unmotivated flashy transitions) before building the rough cut.
 5. **The Human Feel Test:** Watch the rough cut start to finish with zero graphs or HUDs on screen. Ask honestly: *(1) Did I always know where I was? (2) Did every clip lead 1-by-1 without any weird jump? (3) Did I genuinely feel something build and stay with me at the end?*
