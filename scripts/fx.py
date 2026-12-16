@@ -241,7 +241,9 @@ def cmd_transition(a):
     if len(seq_a) <= half + 1 or len(seq_b) <= half + 1:
         raise ValueError("Clips too short for requested transition duration")
     style = a.style
-    travel = max(w, h) * 0.16
+    travel_x = w * 0.13
+    travel_y = h * 0.13
+    border_safe = bool(getattr(a, "border_safe", False))
     if style == "luma-wipe":
         overlap = half * 2
         if overlap >= min(len(seq_a), len(seq_b)):
@@ -256,20 +258,21 @@ def cmd_transition(a):
         # u in (0, 1] ramps toward the cut at u=1 with peak velocity at u=1
         if style == "zoom-through":
             e = u**3
-            z = 1.0 + 0.35 * e
+            z = 1.0 + (0.44 if border_safe else 0.35) * e
             return chromatic_shift(radial_zoom_blur(scale_frame(img, z), 0.14 * e), 4.0 * e)
         if style == "inverse-zoom":
             e = u**3
-            z = 1.0 - 0.22 * e
+            z = (1.0 + 0.24 * e) if border_safe else (1.0 - 0.22 * e)
             return radial_zoom_blur(scale_frame(img, z), 0.10 * e)
         if style.startswith("whip-"):
-            e = u**4
+            e = u**3.5
             d_axis = style.split("-")[1]
-            dx = {"left": -travel, "right": travel}.get(d_axis, 0.0) * e
-            dy = {"up": -travel, "down": travel}.get(d_axis, 0.0) * e
+            dx = {"left": -travel_x, "right": travel_x}.get(d_axis, 0.0) * e
+            dy = {"up": -travel_y, "down": travel_y}.get(d_axis, 0.0) * e
             vel_dx = {"left": -1, "right": 1}.get(d_axis, 0) * 32.0 * (u**3)
             vel_dy = {"up": -1, "down": 1}.get(d_axis, 0) * 32.0 * (u**3)
-            return directional_blur(scale_frame(img, 1.02, dx, dy), vel_dx, vel_dy)
+            # Keep scale overhang (0.15 * dim) strictly above travel (0.13 * dim) so borders never reflect
+            return directional_blur(scale_frame(img, 1.0 + 0.30 * e, dx, dy), vel_dx, vel_dy)
         if style == "rack-focus":
             e = u**2
             sig = 0.5 + 14.0 * e
@@ -293,21 +296,21 @@ def cmd_transition(a):
         # u in [0, 1) decelerates from cut peak at u=0 to rest at u=1 (mirrored ease!)
         rem = 1.0 - u
         if style == "zoom-through":
-            e = rem**3.5  # Z sign STILL GROWING (0.72 -> 1.0)
-            z = 1.0 - 0.28 * e
+            e = rem**3.5
+            z = (1.0 + 0.34 * e) if border_safe else (1.0 - 0.28 * e)
             return chromatic_shift(radial_zoom_blur(scale_frame(img, z), 0.14 * e), 4.0 * e)
         if style == "inverse-zoom":
             e = rem**3.5  # Z sign STILL SHRINKING (1.30 -> 1.0)
             z = 1.0 + 0.30 * e
             return radial_zoom_blur(scale_frame(img, z), 0.10 * e)
         if style.startswith("whip-"):
-            e = rem**4
+            e = rem**3.5
             d_axis = style.split("-")[1]
-            dx = {"left": travel, "right": -travel}.get(d_axis, 0.0) * e
-            dy = {"up": travel, "down": -travel}.get(d_axis, 0.0) * e
+            dx = {"left": travel_x, "right": -travel_x}.get(d_axis, 0.0) * e
+            dy = {"up": travel_y, "down": -travel_y}.get(d_axis, 0.0) * e
             vel_dx = {"left": -1, "right": 1}.get(d_axis, 0) * 32.0 * (rem**3)
             vel_dy = {"up": -1, "down": 1}.get(d_axis, 0) * 32.0 * (rem**3)
-            return directional_blur(scale_frame(img, 1.02, dx, dy), vel_dx, vel_dy)
+            return directional_blur(scale_frame(img, 1.0 + 0.30 * e, dx, dy), vel_dx, vel_dy)
         if style == "rack-focus":
             e = rem**2
             sig = 0.5 + 14.0 * e
@@ -658,6 +661,11 @@ def main():
         default="zoom-through",
     )
     t.add_argument("--duration", type=float, default=0.55)
+    t.add_argument(
+        "--border-safe",
+        action="store_true",
+        help="Keep scale >= 1.0 throughout zoom transitions so HUDs, doorways and frame edges never reflect",
+    )
 
     po = sub.add_parser("portal", help="Frame-in-frame zoom-through portal VFX")
     po.add_argument("clip_a")

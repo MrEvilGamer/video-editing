@@ -1,4 +1,4 @@
-"""End-to-end local checks covering all 18 scripts on synthetic video, audio, LUTs, mattes and EDLs."""
+"""End-to-end local checks covering all 19 scripts on synthetic video, audio, LUTs, mattes, sequences and EDLs."""
 
 import csv
 import json
@@ -485,7 +485,7 @@ def main():
         print("[12/13] 4-layer deep QA (flash/black/inspect packet) and private ledger separation passed")
         sp.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
                cwd=ROOT, check=True)
-        print("[13/13] Encoded stabilization and attachment regression checks passed")
+        print("[13/13] Encoded stabilization, attachment and 1-by-1 sequence regression checks passed")
         print("ALL 13 END-TO-END SUITES PASSED!")
 
 

@@ -1,6 +1,6 @@
 ---
 name: video-editing
-description: Stabilize shaky footage, fix drifting text and props, plan, cut, style-clone, color grade, sound-design, composite VFX, generate hybrid motion graphics, QA and finish story-led video from real footage, dialogue and music. Use for film, commercials, reels, TikToks/Shorts, property tours, vlogs, interviews, podcasts, documentaries, tutorials and performance edits — including velocity-matched Cut-the-Curve transitions, speed ramps with optical shutter blur, 8-DOF homography & zoom-through portal VFX, text-behind-subject, forensic reference style cloning, procedural sound design & auto-ducking mix, 3D LUTs + optical film halation, smart auto-reframe, 4-layer QA and DaVinci Resolve / FCPXML / OTIO handoff. Skip unrelated software advice and trivial single-command file format conversions.
+description: Catalog footage 1-by-1 in order, plan emotionally coherent house-wise or clip-wise stories with zero random clip picks or jarring weirdness, stabilize shaky footage, fix drifting text and props, cut, style-clone, color grade, sound-design, composite VFX, generate hybrid motion graphics, QA and finish story-led video from real footage, dialogue and music. Use for film, commercials, reels, TikToks/Shorts, property tours, vlogs, interviews, podcasts, documentaries, tutorials and performance edits — including 1-by-1 sequence continuity audits, velocity-matched border-safe Cut-the-Curve transitions, speed ramps with optical shutter blur, 8-DOF homography & zoom-through portal VFX, text-behind-subject, forensic reference style cloning, procedural sound design & auto-ducking mix, 3D LUTs + optical film halation, smart auto-reframe, 4-layer QA and DaVinci Resolve / FCPXML / OTIO handoff. Skip unrelated software advice and trivial single-command file format conversions.
 ---
 
 # Video Editing
@@ -13,7 +13,7 @@ Every request enters through one primary lane (combine lanes cleanly when a proj
 
 | Lane | When to use | Primary playbooks & tools |
 | --- | --- | --- |
-| **Story / Film / Ad / Tour / Doc** | Real footage, narrative arc, emotional or visual proof | [story](references/story.md), [camera](references/camera.md), [sound](references/sound.md), `motion.py`, `seams.py`, `grade.py` |
+| **Story / Film / Ad / Tour / Doc** | Real footage, house-wise or clip-wise progression, emotional narrative arc | [story](references/story.md), [camera](references/camera.md), [sound](references/sound.md), `sequence.py`, `motion.py`, `seams.py`, `grade.py` |
 | **Reference Style Clone** | "Edit mine like this reel / commercial / creator" | [style-clone](references/style-clone.md), `analyze_ref.py` → Style Blueprint → build lane |
 | **Talking-Head / Vlog / Reel / Podcast** | Transcript cuts, dead-air removal, punch-ins, safe captions | [story](references/story.md), [motion](references/motion.md), `cut_plan.py`, `reframe.py`, `captions.py` |
 | **Beat-Synced / VFX / Speed-Ramp / Portal** | Practical illusions, speed ramps, portals, text-behind-subject, beat hits | [effects](references/effects.md), [motion](references/motion.md), `rhythm.py`, `stage.py`, `fx.py`, `retime.py`, `captions.py` |
@@ -21,13 +21,13 @@ Every request enters through one primary lane (combine lanes cleanly when a proj
 | **NLE Native Handoff** | Editable timeline in Resolve, Premiere, FCP or CapCut | [review](references/review.md), `export_nle.py` (FCPXML 1.10 + OTIO + Resolve 20/21 scripting) |
 | **4-Layer QA & Critique** | Audit any rendered video for visual, audio, seam and pacing flaws | [review](references/review.md), `check_cut.py --deep --inspect`, `seams.py`, `rhythm.py sync` |
 
-## 1. Start with the audience
+## 1. Understand the whole first — never pick clips randomly
 
 1. From this skill directory run `python scripts/ledger.py show` for private [project history](references/review.md) when available. Compare against the closest **user-approved** cut. Keep project facts, personal taste and experiments separate — never turn a past client's genre, song, look or runtime into a universal default.
-2. Watch selected takes through their tails and listen to the actual recording (silence, breaths, pickups, endings). Probe native cadence, frame timestamps, orientation, audio clock and color tags before cutting. Keep local media local unless sharing is requested.
+2. **Inspect every clip 1-by-1 in order before cutting anything.** Run `python scripts/sequence.py catalog <folder-or-clips> --out catalog-dir` and view `catalog-sheet.jpg` end-to-end. Never cherry-pick random flashy clips out of context. Listen to the full song or dialogue (silence, breaths, vocal turns, swells, endings) and probe native cadence, frame timestamps, orientation, audio clock and color tags. Keep local media local unless sharing is requested.
 3. If cloning a reference video, run `scripts/analyze_ref.py` first and extract a countable **Style Blueprint** per [style-clone](references/style-clone.md) before touching a single cut.
-4. Write one sentence in working notes: **who or what changes, why it matters, and what final image proves it**. Pick one visual or sonic detail unique to this footage and decide what to withhold until the payoff.
-5. Build a tight sequence **without decorative effects first**. Every cut must answer a question, reveal evidence, carry the eye, land a reaction or compress time. Test the story muted and the argument with eyes closed. Protect longer holds wherever emotion, comprehension or a face needs room.
+4. **Understand the overall emotion and real-world geography.** Write two honest lines in your sequence plan: **the genuine overall emotion** the audience should feel (not just a list of visuals) and **the story promise** (what changes, why it matters, and what final image proves it). Map the natural **1-by-1 path** — for property/space tours walk **house-wise** room by room (arrival → entry → public heart → connecting passage → private rooms → outdoor/payoff) finishing each room before moving on; for stories/docs/events move **clip-wise** in logical chronological/causal order. Account for every cataloged clip (placed intentionally or listed in `unused_clips` with a reason).
+5. **Audit order, anti-weirdness and emotional breathing before assembling.** Run `python scripts/sequence.py audit plan.json --strict` to catch random clip shuffling, room ping-pong/backtracking, lighting whiplash, opposing camera-direction jumps, flashy transitions forced onto quiet moments, and rushed emotional holds. Build the rough sequence **without decorative effects first** so the raw flow feels natural, grounded and emotionally alive. Test it muted (does the geography and feeling read clearly?) and with eyes closed (does the music/voice breathe and resolve?). Protect longer holds wherever emotion, space or a human moment needs room.
 
 ## 2. Build from the strongest take
 
@@ -60,4 +60,4 @@ Read [review and handoff](references/review.md) for the **4-Layer QA Ladder**, a
 
 ## Local toolkit
 
-All 18 local scripts live in `scripts/` and require only Python 3.10+, `numpy`, `scipy`, `opencv-python-headless` and `ffmpeg`/`ffprobe` (zero mandatory cloud APIs). See [tool recipes](references/tools.md) for exact commands, JSON specs, dependencies and limitations. Use the host NLE or motion engine whenever its native tools produce the stronger result.
+All 19 local scripts live in `scripts/` and require only Python 3.10+, `numpy`, `scipy`, `opencv-python-headless` and `ffmpeg`/`ffprobe` (zero mandatory cloud APIs). See [tool recipes](references/tools.md) for exact commands, JSON specs, dependencies and limitations. Use the host NLE or motion engine whenever its native tools produce the stronger result.

@@ -1,4 +1,4 @@
-# Local tool recipes (all 18 scripts)
+# Local tool recipes (all 19 scripts)
 
 ## Setup & ground rules
 
@@ -6,6 +6,21 @@
 - **Paths & safety:** Run from this skill folder; pass absolute paths pointing to a **private working directory outside the skill**. Every writer refuses to overwrite existing files — always supply fresh versioned filenames.
 - **Verify installation:** `python tests/smoke.py` tests every script end-to-end on synthetic video/audio with zero private media or network.
 - **Frame conventions:** Zero-based frames with **exclusive ends** in decoded display order after rotation. Pass exact rational frame rates (`24000/1001`, `30000/1001`, `30`). Proof renderers enforce CFR, square pixels, progressive 8-bit Rec.709; use the host NLE for HDR, interlace, log or 10-bit mastering.
+
+---
+
+## 0. 1-by-1 clip cataloging & house-wise / emotional sequence audit (`sequence.py`)
+
+```sh
+# 1. Inspect EVERY clip 1-by-1 in natural order before choosing anything:
+python scripts/sequence.py catalog /path/to/clips --mode house-tour --project "Example Tour" --out catalog-dir
+
+# 2. Fill plan.template.json -> plan.json (overall_emotion, zones_order, per-shot zone/emotion/why_next, unused_clips)
+# 3. Audit spatial/chronological continuity, zero weirdness, and emotional breathing room:
+python scripts/sequence.py audit plan.json --strict
+```
+
+`catalog` inventories every video file in natural order (`#01`, `#02`, …), measures luminance/warmth/lighting class and middle-window camera motion (`steady`, `pan-left/right`, `tilt-up/down`, `push-in/pull-out`, `diagonal-glide`), renders paginated 3-frame-per-clip `catalog-sheet.jpg` visual review sheets, and writes `catalog.json` + `plan.template.json`. `audit` catches missing `overall_emotion`, random clip shuffling, room backtracking/revisits (`zone_backtrack`, `zone_revisit`), duplicate source spans, unaccounted catalog clips, same-zone lighting whiplash, opposing camera motion ping-pong, rushed emotional holds, robotic uniform cut lengths, and flashy transitions forced onto quiet emotional scenes. Modes: `house-tour`, `chronological`, `narrative`, `montage`. See [story](story.md).
 
 ---
 
@@ -64,8 +79,8 @@ python scripts/motion.py steady.mp4 --verify
 # C1 smooth speed ramp with 180-deg 5-sample optical shutter motion blur (short selects; video-only proof):
 python scripts/fx.py ramp take.mp4 ramped.mp4 --keyframes "0:1,15:1,25:5,45:0.35,60:1" --shutter 180 --samples 5
 
-# Velocity-matched Cut-the-Curve transitions (hard-seam styles preserve 0ms audio sync via concat+edge-fade; luma-wipe uses exact video-matched acrossfade; single-sided audio is preserved with silence padding):
-python scripts/fx.py transition shotA.mp4 shotB.mp4 joined.mp4 --style zoom-through --duration 0.55
+# Velocity-matched Cut-the-Curve transitions (hard-seam styles preserve 0ms audio sync via concat+edge-fade; whip-* is border-safe by default; pass --border-safe on zoom-through/inverse-zoom for HUD/framed footage; luma-wipe uses exact video-matched acrossfade; single-sided audio is preserved with silence padding):
+python scripts/fx.py transition shotA.mp4 shotB.mp4 joined.mp4 --style zoom-through --duration 0.55 --border-safe
 python scripts/fx.py transition shotA.mp4 shotB.mp4 whip.mp4 --style whip-left --duration 0.45
 
 # Frame-in-frame tracked zoom-through portal (strict homography tracking refuses featureless/lost tracks and short Clip B without full-screen reveal; pass --static for locked shots; preserves synced audio):
@@ -218,12 +233,12 @@ Generates FCPXML 1.10 and OpenTimelineIO (`Clip.2` / `media_references`, verifie
 ## 13. 4-Layer delivery QA & inspection packets (`check_cut.py`)
 
 ```sh
-python scripts/check_cut.py export.mp4 --fps 30 --frames 900 --size 1920x1080 --audio --peak -1 --lufs -14 --deep
-python scripts/check_cut.py export.mp4 --strict --cuts 120,245 --holds 0
+python scripts/check_cut.py export.mp4 --fps 30 --frames 900 --size 1920x1080 --audio --peak -1 --lufs -14 --deep --sequence plan.json
+python scripts/check_cut.py export.mp4 --strict --cuts 120,245 --holds 0 --sequence plan.json
 python scripts/check_cut.py export.mp4 --inspect 12.0:14.5 --out qa-packet-12s
 ```
 
-For a smooth export, `--strict` requires the timeline hold count and runs deep, stability and attachment checks. Supply the actual cut frames. `--holds 0` declares no settled titles or props. For a positive count provide `--anchors FILE` or `<export-stem>.anchors.json`. The strict check stops on warnings, count mismatch, incomplete coverage or failures. `--stability` or `--cuts` can run the camera check independently. Unrequested checks show `NOT_CHECKED`. With `--deep`, the matching attachment sidecar is picked up automatically if present.
+For a smooth export, `--strict` requires the timeline hold count and runs deep, stability and attachment checks. Supply the actual cut frames. `--holds 0` declares no settled titles or props. For a positive count provide `--anchors FILE` or `<export-stem>.anchors.json`. Supply `--sequence FILE` (or `<export-stem>.sequence.json` sidecar with `--deep`) to include 1-by-1 spatial/emotional continuity checks directly in the delivery report. The strict check stops on warnings, count mismatch, incomplete coverage or failures. `--stability` or `--cuts` can run the camera check independently. Unrequested checks show `NOT_CHECKED`. With `--deep`, matching attachment and sequence sidecars are picked up automatically if present.
 
 `--deep` scans decode integrity, CFR grid, Rec.709 tags, LUFS/dBTP, `blackdetect`, `freezedetect`, 1-frame flash spikes, RMS dead-air lulls and butt-splice clicks, returning `verdict`: `PASS` / `PASS_WITH_WARNINGS` / `FAIL`. `--inspect` builds a Layer-4 contact sheet + waveform PNG + window audio stats.
 

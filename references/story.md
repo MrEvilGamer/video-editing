@@ -1,6 +1,52 @@
-# Build a story the footage can support
+# Build an emotionally true story the footage can support
 
-## The paper cut
+## 1. Understand the whole first — 1-by-1 order, house-wise flow & genuine emotion (`scripts/sequence.py`)
+
+Never grab clips randomly, shuffle rooms for variety, or chop footage mechanically to a beat grid without feeling what the material actually says. An edit only feels human when the viewer **always knows where they are**, moves smoothly **1 by 1** with zero disorienting weirdness, and **genuinely feels an emotional arc** build and land.
+
+### Step 1: Catalog every single clip 1-by-1 before choosing anything
+
+```sh
+python scripts/sequence.py catalog /path/to/clips --mode house-tour --out catalog-dir
+```
+
+Open `catalog-sheet.jpg` and inspect **every clip in natural 1-by-1 order** (start, middle, end, lighting, camera move and audio) before touching a timeline. Listen to the entire song or voice track end-to-end too. Every clip in the shoot must be accounted for in `plan.json` — either placed deliberately with a `why_next` reason or logged in `unused_clips` with why it was skipped (e.g. shaky duplicate take).
+
+### Step 2: Walk 1-by-1 — house-wise (spatial) or clip-wise (chronological)
+
+- **House-wise / space-wise progression (`mode: "house-tour"`):** Guide the viewer the way a real person actually arrives at and walks through the place — never teleporting randomly between rooms:
+  1. **Arrival (`exterior`)** — approach, curb, street light, architecture, the feeling of arriving.
+  2. **Threshold (`entry`)** — front door, foyer, stepping inside from outdoor light to interior warmth.
+  3. **Public heart (`living`, `dining`, `kitchen`)** — where people gather; establish the room wide, hold a lived-in sensory detail (light on a table, warm wood, morning coffee), then exit cleanly along the room's natural flow.
+  4. **Connecting passage (`hallway`, stairs, doorway)** — earn major spatial moves so the viewer never wonders how they got upstairs or across the house.
+  5. **Private sanctuary (`bedroom`, `bath`, study)** — slow the cadence slightly; let calm, softness and quiet light register.
+  6. **Expansion & exhale (`outdoor`, patio, twilight, `aerial`)** — widen back out into evening warmth, garden air or a final lingering view that leaves a feeling behind.
+- **Finish each room before moving on:** Group clips from the same room together (`wide establish → medium/detail → clean exit`) rather than scattering one room across three disconnected parts of the cut. Never revisit an already-left room unless it is a rare, explicit **story callback** (`callback: true` + `callback_reason`, e.g. returning to the morning table now glowing at dusk — strictly capped).
+- **Clip-wise / chronological progression (`mode: "chronological"` / `"narrative"`):** Follow natural capture and causal order (`#01 → #02 → #03…`) so time, effort, weather and emotion accumulate honestly. Every shot must answer: *"Where are we right now, what did the viewer just feel, and why does THIS exact next clip belong right after it?"*
+
+### Step 3: Zero weirdness — protect human immersion
+
+Weirdness breaks emotion instantly. Before adding a single effect, audit and eliminate every unnatural jar:
+- **No spatial teleportation:** Never imply two distant, unrelated rooms share a doorway or jump straight from an exterior approach to a bathroom without a bridge.
+- **No lighting or mood whiplash mid-room:** Do not cut abruptly between bright noon light and dark twilight (or warm gold and cold blue) inside the same room unless it is an explicit, motivated day-to-night beat (`lighting_change_reason`).
+- **No opposing motion ping-pong:** Do not butt a left pan directly into a right pan (or push-in into pull-out) without a doorway bridge, motivated stillness or visual cause.
+- **No forced gimmicks on emotional scenes:** Keep straight cuts, natural camera glides and gentle sound bridges as the backbone of tours and stories. Never slap flashy whips, glitches, split-screens, mirrored-border warps or toy-like fake graphics onto calm, heartfelt rooms.
+
+### Step 4: Edit for genuine emotion, not mechanical checklists
+
+1. **Name the overall feeling first:** Write `overall_emotion` in plain human language (e.g. *"Quiet curiosity on arrival opening into the warmth of a lived-in home, settling into golden evening peace"*). Every cut must serve that feeling.
+2. **Shape an emotional arc, not one flat mood:** Move intentionally across phases — `arrival` → `curiosity` → `warmth` → `breath` → `momentum` / `wonder` → `payoff` → `exhale`.
+3. **Let emotional shots breathe:** Protect `>= 1.8 s` on breathing/emotional beats (`arrival`, `warmth`, `breath`, `wonder`, `payoff`, `exhale`) in tours and narrative films (and `>= 1.2 s` on stillness/exhale beats even in fast montages). Vary shot lengths with the music's **emotional phrasing** (quiet verses, vocal lifts, breaths, silence, chorus swell, natural decay) — never chop 5+ shots into identical mechanical durations.
+4. **Audit before assembling:**
+   ```sh
+   python scripts/sequence.py audit plan.json --strict
+   ```
+   Fix every `FAIL` (missing overall emotion, random clip order, room backtracking/revisit, duplicate source spans, excessive callbacks) and resolve `REVIEW` flags (unaccounted catalog clips, abrupt skipped rooms, lighting whiplash, motion ping-pong, rushed emotional holds, robotic uniform cut lengths, unmotivated flashy transitions) before building the rough cut.
+5. **The Human Feel Test:** Watch the rough cut start to finish with zero graphs or HUDs on screen. Ask honestly: *(1) Did I always know where I was? (2) Did every clip lead 1-by-1 without any weird jump? (3) Did I genuinely feel something build and stay with me at the end?*
+
+---
+
+## 2. The paper cut
 
 In work notes, compress the brief into a promise, a question and a final image. For each candidate use columns for source in/out with handles, purpose, focal point, incoming and outgoing movement, audio lead, and reason to cut. Include a quiet option and one wildcard. A wildcard earns its place by revealing information, changing the stakes or releasing tension. Reverse a process, interrupt a repeated pattern, change scale or pay off an earlier detail. Select from the material. Avoid random effects chosen by a dice roll.
 

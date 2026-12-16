@@ -4,6 +4,7 @@ A local-first, zero-API-required **real video editor skill** for AI coding agent
 
 Built around **real footage, editorial craft, deterministic CV/DSP engineering, and verifiable delivery** — combining story-led cinema discipline with high-impact modern editing firepower:
 
+- **1-by-1 Emotional Storytelling & Continuity (`sequence.py`)**: Inspect and catalog every clip in natural order (`catalog-sheet.jpg` + measured lighting/camera motion), enforce house-wise (room-by-room) or clip-wise sequential progression with zero random clip picks or teleportation, guard genuine emotional breathing room and natural pacing, and eliminate jarring lighting/motion/FX weirdness before assembly.
 - **Editorial & Story Craft**: Paper cuts, withheld payoffs, match cuts, eyeline/axis continuity, talking-head/vlog/tutorial transcript pacing, alternating jump-cut punch-ins (`100% / 107.5%`), and hook variations.
 - **Forensic Reference Style Cloning** (`analyze_ref.py`): Deconstructs any reference reel/commercial into a countable Style Blueprint (cuts/sec by section, shot-length stats, dominant hex color palette, BPM/energy profile, 5×4 contact sheets, cut-landing strip, spectrogram/waveform).
 - **Motion Doctrine & Velocity-Matched VFX** (`fx.py`):
@@ -82,9 +83,10 @@ video-editing/
 │   ├── sound.md              # Sync/drift, beat maps, procedural SFX, ducking, two-pass loudnorm
 │   ├── style-clone.md        # Forensic reference deconstruction & Style Blueprint
 │   ├── review.md             # 4-layer QA ladder, auto-fix whitelist, Resolve 20/21 & NLE handoff
-│   └── tools.md              # Complete CLI cookbook for all 18 scripts
+│   └── tools.md              # Complete CLI cookbook for all 19 scripts
 ├── scripts/
 │   ├── media.py              # Shared Rec.709 video/audio I/O & atomic rendering
+│   ├── sequence.py           # 1-by-1 clip cataloger & house-wise/emotional continuity auditor
 │   ├── motion.py             # Per-shot glide stabilization and encoded motion checks
 │   ├── seams.py              # 4+4 seam contact sheets with velocity vectors & luma delta
 │   ├── rhythm.py             # Beat/onset detection, rational cue grids & PPM clock sync
@@ -104,6 +106,7 @@ video-editing/
 │   └── ledger.py             # Private cross-session editing memory outside the repo
 └── tests/
     ├── test_anchors.py       # Plane, screen, contact and edge regressions
+    ├── test_sequence.py      # 1-by-1 cataloging, house-wise/clip-wise order & anti-weirdness regressions
     ├── test_stability.py     # Motion, crop, loss and strict QA regressions
     └── smoke.py              # Full offline end-to-end verification suite
 ```

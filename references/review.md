@@ -26,13 +26,15 @@ L1  Technical & Signal  check_cut.py <export.mp4> --deep --audio --peak -1 --luf
                         → Full decode, CFR grid, Rec.709 color tags, LUFS & dBTP,
                           blackdetect, freezedetect, 1-frame flash spikes,
                           RMS-envelope dead-air lulls (-28..-38 dB), butt-splice clicks
-L2  Seam & Intent       seams.py <export.mp4> --cuts ... + rhythm.py sync + EDL check
-                        → 4+4 seam strips (velocity vectors, angle delta, luma step),
-                          audio/video clock offset, transcript cut boundaries (no clipped
-                          plosive/syllable, no repeated false-start phrases, safe zones)
-L3  Audience Watch      Play at 1× normal speed (and 0.25× on suspicious motion), then
-                        muted pass + eyes-closed audio pass. Optional independent fresh-
-                        context multimodal review with deliberate brief choices stated
+L2  Seam & Intent       sequence.py audit plan.json --strict + seams.py <export.mp4> --cuts ... + rhythm.py sync
+                        → 1-by-1 house-wise/clip-wise order (no random jumps or room ping-pong),
+                          overall emotional arc & breathing room, lighting/motion continuity,
+                          4+4 seam strips (velocity vectors, angle delta, luma step),
+                          audio/video clock offset, transcript cut boundaries & safe zones
+L3  Audience Feel       Play at 1× normal speed (and 0.25× on suspicious motion), then
+                        muted pass + eyes-closed audio pass. Confirm zero spatial confusion
+                        ("where am I?"), zero unnatural weirdness, and a genuine emotional arc
+                        from opening arrival to final exhale
 L4  Inspection Packet   check_cut.py <export.mp4> --inspect START:END --out packet-dir
                         → High-res frame contact sheet + waveform PNG + window dB stats
                           before editing any suspect moment blindly

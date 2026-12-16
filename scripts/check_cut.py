@@ -191,6 +191,7 @@ def main():
     p.add_argument("--lufs", type=float, help="Target integrated LUFS (warn if >2.5 LU off)")
     p.add_argument("--deep", action="store_true", help="Run black/freeze/flash/RMS-lull/click scan")
     p.add_argument("--anchors", type=Path, help="Verify each declared title and prop against a matched clean pass")
+    p.add_argument("--sequence", type=Path, help="Audit 1-by-1 house-wise/clip-wise order and emotional pacing plan JSON")
     p.add_argument("--stability", action="store_true", help="Require a smooth, fully tracked export")
     p.add_argument("--strict", action="store_true",
                    help="Deep scan, stability and attachment inventory. Stop on any warning. Requires --holds.")
@@ -335,6 +336,21 @@ def main():
                 bad.append(f"Attachment {item['name']}: {item['status']}. Inspect drift and missing frames.")
             elif item["status"] == "REVIEW":
                 review.append(f"Inspect attachment {item['name']} at frame {item['worst_frame']}")
+    seq_sidecar = path.with_suffix(".sequence.json")
+    seq_plan = a.sequence or (seq_sidecar if a.deep and seq_sidecar.is_file() else None)
+    report["sequence"] = {"status": "NOT_CHECKED"}
+    if seq_plan is not None:
+        from sequence import audit_plan
+
+        seq_res = audit_plan(seq_plan)
+        report["sequence"] = seq_res
+        for item in seq_res["issues"]:
+            prefix = f"Sequence shot #{item['shot_index']}" if "shot_index" in item else "Sequence"
+            msg = f"{prefix} [{item['code']}]: {item['message']}"
+            if item["severity"] == "FAIL":
+                bad.append(msg)
+            else:
+                review.append(msg)
     if a.deep:
         deep = deep_scan(path, v, fps, bool(audio))
         report["deep"] = deep

@@ -37,20 +37,20 @@ Pick **one dominant directional current** for the piece (typically LEFT for forw
 
 ## 3. Velocity-matched transition catalog
 
-Use **at most 2–3 transition types** across an entire piece and repeat them cleanly. Straight cuts remain the baseline; spend kinetic transitions on phrase boundaries or energy lifts.
+Use **at most 2–3 transition types** across an entire piece and repeat them cleanly. Straight cuts remain the baseline; spend kinetic transitions on phrase boundaries or energy lifts. On **house tours and emotional stories**, keep straight cuts and natural physical glides as the backbone — never force flashy whips, glitches or zooms onto quiet emotional rooms (weirdness breaks immersion).
 
 | Style (`scripts/fx.py transition`) | Mechanics & physics | Use for |
 | --- | --- | --- |
-| `zoom-through` | Out `1.0→1.35` (`power3.in`) + radial blur + subtle CA → hard cut → In `0.72→1.0` (`expo.out`) | Diving deeper into detail, proof, UI or next scene |
-| `inverse-zoom` | Out `1.0→0.78` (`power3.in`) → hard cut → In `1.30→1.0` (`expo.out`) | Payoff reveal, big conclusion, wide arrival |
-| `whip-left/right/up/down` | Partial travel (~16% frame) on mirrored `power4.in` / `power4.out` + true 1D directional blur kernel | Fast spatial/beat handoff riding the film's current |
+| `zoom-through` | Out `1.0→1.35` (`power3.in`) + radial blur + subtle CA → hard cut → In `0.72→1.0` (`expo.out`); pass `--border-safe` to stay `≥ 1.0` (`1.0→1.44` / `1.34→1.0`) when HUDs, doorways or edges must never reflect | Diving deeper into detail, proof, UI or next scene |
+| `inverse-zoom` | Out `1.0→0.78` (`power3.in`) → hard cut → In `1.30→1.0` (`expo.out`); `--border-safe` keeps scale `≥ 1.0` | Payoff reveal, big conclusion, wide arrival |
+| `whip-left/right/up/down` | Border-safe `13%` travel with matched `1.0→1.30` scale overhang (`0.15 > 0.13`, zero mirrored edges!) on mirrored ease + true 1D directional blur kernel | Fast spatial/beat handoff riding the film's current |
 | `rack-focus` | Optical Gaussian defocus spike + `1.06` lens breathing + peak-blur single-frame swap (max 1× per ~8 s) | Same-location time jump or DSLR state swap |
 | `flash-cut` | Photographic exposure bloom spike peaking right on the cut | High-energy montage, paparazzi/music drop |
 | `luma-wipe` | Smooth threshold matte driven by incoming luminance | Organic atmospheric transition between dark/bright scenes |
 | `rgb-glitch` | Short opposing R/B split + horizontal scan-slice displacement across cut | Tech/cyber/gaming impact beats (spend sparingly) |
 | **Portal (`fx.py portal`)** | 4-corner tracked frame-in-frame live video → `power3.in` perspective dive through frame → `expo.out` settle | Hero transition through TV, mirror, window, phone or poster |
 
-**Blur discipline:** Scale blur to subject size (~8–10 px on text-scale graphics, ~16–20 px on full-frame video/cards). Always use edge reflection (`BORDER_REFLECT_101`) or an opaque stage ground so opacity/transform edges never flash white or black.
+**Blur & border-safe discipline:** Scale blur to subject size (~8–10 px on text-scale graphics, ~16–20 px on full-frame video/cards). On real-world footage with architectural edges, doors or game/UI HUDs, never allow translation or zoom-out to expose reflected/doubled borders (`abs(shift) < (scale - 1) * dim / 2`, `scale >= 1.0`, `--border-safe`).
 
 ---
 

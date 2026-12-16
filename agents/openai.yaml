@@ -1,4 +1,4 @@
 interface:
   display_name: "Video Editing"
-  short_description: "Story-led edits, smooth camera moves, tracked VFX and export QA"
-  default_prompt: "Use $video-editing to build a story-led edit from my footage. Sync the sound, stabilize intended glides, anchor each title and prop, grade the picture and verify the encoded export."
+  short_description: "1-by-1 emotional storytelling, house-wise flow, smooth moves, VFX and QA"
+  default_prompt: "Use $video-editing to catalog every clip 1-by-1 in order, understand the overall emotion, and build a natural house-wise or clip-wise story with zero random jumps or weirdness. Sync the sound, stabilize intended glides, anchor each title and prop, grade the picture and verify the encoded export."
