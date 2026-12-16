@@ -172,9 +172,9 @@ class SequenceTests(unittest.TestCase):
             "story_promise": "Tour",
             "zones_order": ["exterior", "entry", "living", "kitchen", "bedroom", "outdoor"],
             "shots": [
-                {"clip_index": 5, "source": "c5.mp4", "in_s": 0, "out_s": 2.5, "zone": "bedroom", "emotion": "warmth", "why_next": "Random bedroom first."},
+                {"clip_index": 5, "source": "clip_5.mp4", "in_s": 0, "out_s": 2.5, "zone": "bedroom", "emotion": "warmth", "why_next": "Random bedroom first."},
                 {"clip_index": 1, "source": "c1.mp4", "in_s": 0, "out_s": 2.2, "zone": "exterior", "emotion": "arrival", "why_next": "Jumped backward outside."},
-                {"clip_index": 4, "source": "c4.mp4", "in_s": 0, "out_s": 2.4, "zone": "living", "emotion": "breath", "why_next": "Living room."},
+                {"clip_index": 4, "source": "clip_4.mp4", "in_s": 0, "out_s": 2.4, "zone": "living", "emotion": "breath", "why_next": "Living room."},
                 {"clip_index": 2, "source": "c2.mp4", "in_s": 0, "out_s": 2.1, "zone": "bedroom", "emotion": "warmth", "why_next": "Back to bedroom again."},
                 {"clip_index": 1, "source": "c1.mp4", "in_s": 0.2, "out_s": 2.0, "zone": "entry", "emotion": "curiosity", "why_next": "Reused clip 1 again."},
             ],
@@ -197,7 +197,11 @@ class SequenceTests(unittest.TestCase):
 
     def test_anti_weirdness_and_emotional_pacing_reviews(self):
         cat_dir = self.d / "cat_weird"
-        cat_res = self.run_tool("sequence", "catalog", self.clips, "--mode", "house-tour", "--out", cat_dir)
+        fixture = self.d / "pacing"
+        fixture.mkdir()
+        for name in ["clip_1", "clip_2", "clip_3", "clip_4", "clip_5", "clip_6"]:
+            (fixture / (name + ".mp4")).write_bytes((self.clips / ("clip_2.mp4" if name != "clip_1" else "clip_1.mp4")).read_bytes())
+        cat_res = self.run_tool("sequence", "catalog", fixture, "--mode", "house-tour", "--out", cat_dir)
         # Uses 5 identical-length shots with lighting whiplash, motion ping-pong, flashy glitch on calm room, flat emotion & skipped clip #3
         plan = {
             "project": "Weird Edit",
@@ -209,9 +213,9 @@ class SequenceTests(unittest.TestCase):
             "shots": [
                 {"clip_index": 1, "source": "clip_1.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "living", "emotion": "warmth", "why_next": "Open living.", "lighting": "bright-day", "motion": "pan-left"},
                 {"clip_index": 2, "source": "clip_2.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "living", "emotion": "warmth", "why_next": "Same room dark.", "lighting": "dark-twilight", "motion": "pan-right", "transition": "rgb-glitch"},
-                {"clip_index": 4, "source": "c4.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "kitchen", "emotion": "warmth", "why_next": "Next room.", "lighting": "warm-interior", "motion": "steady"},
-                {"clip_index": 5, "source": "c5.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "bedroom", "emotion": "warmth", "why_next": "Bedroom.", "lighting": "warm-interior", "motion": "steady"},
-                {"clip_index": 6, "source": "c6.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "outdoor", "emotion": "warmth", "why_next": "Outside.", "lighting": "warm-interior", "motion": "steady"},
+                {"clip_index": 4, "source": "clip_4.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "kitchen", "emotion": "warmth", "why_next": "Next room.", "lighting": "warm-interior", "motion": "steady"},
+                {"clip_index": 5, "source": "clip_5.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "bedroom", "emotion": "warmth", "why_next": "Bedroom.", "lighting": "warm-interior", "motion": "steady"},
+                {"clip_index": 6, "source": "clip_6.mp4", "in_s": 0.0, "out_s": 1.1, "zone": "outdoor", "emotion": "warmth", "why_next": "Outside.", "lighting": "warm-interior", "motion": "steady"},
             ],
         }
         p_path = self.d / "weird_plan.json"

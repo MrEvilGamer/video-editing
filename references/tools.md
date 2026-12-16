@@ -255,3 +255,7 @@ python scripts/ledger.py add --project "Example" --version "v2" --kind feedback 
 ```
 
 Kinds: `test`, `feedback`, `candidate`, and `approved` (requires `--confirmed` after explicit full-cut user acceptance). Stored outside the skill at `~/.codex/video-editing/history.jsonl` (override via `VIDEO_EDITING_LOG`).
+
+### Retime review
+
+Record the source range as in_s and out_s for each clip. For speed changes include timeline_fps such as "30000/1001" on the plan plus integer start and exclusive stop on every shot. The sequence check will use the record durations for pacing and retain the native ranges for source coverage. For an overlapping dissolve, account for its overlap separately when measuring the finished runtime.

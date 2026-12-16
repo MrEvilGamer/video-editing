@@ -49,6 +49,20 @@ class ReviewTests(unittest.TestCase):
     def codes(self):
         return {i["code"] for i in self.audit()["issues"]}
 
+    def test_retimed_uses_record_time_and_raw_coverage(self):
+        self.plan["timeline_fps"] = "30000/1001"
+        self.plan["shots"][0].update(start=50, stop=80)
+        self.assertEqual(self.audit()["total_duration_s"], 1.001)
+        self.plan["reviews"][0]["ranges_s"] = [[2, 3.01]]
+        self.assertIn("unseen_selection", self.codes())
+
+    def test_invalid_timeline_coordinates_fail(self):
+        self.plan["timeline_fps"] = "30/0"
+        self.assertIn("invalid_timeline_rate", self.codes())
+        self.plan["timeline_fps"] = "24"
+        self.plan["shots"][0].update(start=49, stop=47)
+        self.assertIn("invalid_record_span", self.codes())
+
     def test_adjacent_ranges_and_legacy_plan(self):
         self.assertEqual(self.audit()["status"], "PASS")
         self.assertEqual(self.audit()["logged_review"], {"samples": 1, "ranges": 1, "full": 0})

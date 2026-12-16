@@ -2,6 +2,7 @@
 
 import argparse
 import math
+from fractions import Fraction
 import re
 from pathlib import Path
 
@@ -497,6 +498,16 @@ def audit_plan(plan_path, catalog_path=None, require_review=False):
     non_callback_order_steps = 0
     non_callback_inversions = 0
     durations = []
+    timeline_rate = None
+    if "timeline_fps" in plan:
+        try:
+            timeline_rate = Fraction(str(plan["timeline_fps"]))
+            if timeline_rate <= 0:
+                raise ValueError
+        except (ValueError, ZeroDivisionError):
+            add_issue("FAIL", "invalid_timeline_rate", "Use a positive rational timeline_fps.")
+            timeline_rate = None
+    spans_declared = timeline_rate and any("start" in s or "stop" in s for s in shots)
     emotions = []
     zone_path = []
     used_indices = set()
@@ -528,6 +539,13 @@ def audit_plan(plan_path, catalog_path=None, require_review=False):
                 f"out_s ({out_s:.2f}s) exceeds cataloged source duration ({cat['duration_s']:.2f}s).",
                 s_num,
             )
+        # Source bounds stay on the media clock. Pacing uses the record clock.
+        if spans_declared:
+            a, b = raw_shot.get("start"), raw_shot.get("stop")
+            if type(a) is not int or type(b) is not int or not 0 <= a < b:
+                add_issue("FAIL", "invalid_record_span", "Use integer start and exclusive stop on each shot.", s_num)
+            else:
+                dur_s = float((b - a) / timeline_rate)
         durations.append(max(0.0, dur_s))
 
         zone = _norm_key(raw_shot.get("zone"))
@@ -566,7 +584,7 @@ def audit_plan(plan_path, catalog_path=None, require_review=False):
                 )
 
         # Duplicate overlapping source span guard
-        if src_str and dur_s > 0.05 and not is_callback:
+        if src_str and out_s - in_s > 0.05 and not is_callback:
             sk = c_idx if cat else _source_key(src_str, base_dir)
             for prev_num, (p0, p1) in seen_spans.get(sk, []):
                 ov = min(out_s, p1) - max(in_s, p0)
