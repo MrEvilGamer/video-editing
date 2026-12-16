@@ -34,6 +34,12 @@ For retiming (`fx.py ramp` or NLE speed ramps), stabilize in source space first,
 
 ---
 
+### When a pan springs back just before a cut
+
+Check the sign of the frame-to-frame movement along the pan direction on a fixed wall or furnishing. Look through the last half second, including any frames the whole-frame tracker classifies as possible cuts. A small slowdown can be intentional. If the landmarks move backward for several frames, inspect the original handle to locate the turn. A transition blur can hide it on stills.
+
+For an unintended reversal on a music cue, shorten the source range to finish before the turn. Refit the speed curve and the stabilization over the new range while keeping the edit point and soundtrack fixed. Check both sides of the seam again. Compare the direction of travel on the final export and verify the audio timing against the prior mix. For an isolated fix, compare packet hashes on stream-copied intervals or decoded frames on re-encoded intervals to catch unrelated changes.
+
 ## Color, 3D LUTs & cinematic film finishing (`scripts/grade.py`)
 
 Identify the source transform from camera and metadata (log profile, range, primaries, transfer, orientation, actual exposure). Never drop a log-to-Rec.709 LUT onto already-Rec.709 footage — check camera sidecar metadata, not luma guesses. Keep high-bit-depth or HDR in a managed NLE pipeline; apply input normalization only once.
